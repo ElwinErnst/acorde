@@ -8,9 +8,11 @@ import { parseFlags, type Result } from './types.ts';
 const SNIPPET = `## Acorde — parallel task coordination
 
 Before coding:   acorde start "<what you will do>" --touches <glob...> --assumes <file#symbol...>
-                 (run from the repo root; then work inside the printed worktree_path)
+                 (optional: --agent <your-id> --parent-task <taskId> to record lineage;
+                 run from the repo root; then work inside the printed worktree_path)
 While working:   acorde check    # scope drift, overlaps, contract warnings
 To merge:        acorde land     # serialized; runs tests; only advances main if they pass
+Share context:   acorde sync    # push/fetch audit+context notes through the git remote
 Overview:        acorde status
 
 All commands accept --json.
