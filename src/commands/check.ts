@@ -26,18 +26,21 @@ export async function runCheck(_argv: string[], cwd: string): Promise<Result> {
     }
     const others = all.filter((t) => t.id !== task.id);
     const head = (await git(['rev-parse', 'HEAD'], { cwd })).stdout.trim();
-    const myFiles = await changedFiles(cwd, task.base_commit);
+    const myFiles = await changedFiles(cwd, ctx.mainBranch);
     const myTouches = touchesOf(ctx.db, task.id);
 
     const outOfScope =
       myTouches.length === 0 ? [] : myFiles.filter((f) => !myTouches.some((g) => matchGlob(g, f)));
 
     const otherFiles = new Map<string, string[]>();
-    for (const other of others) otherFiles.set(other.id, await taskChangedFiles(other));
+    for (const other of others) {
+      otherFiles.set(other.id, await taskChangedFiles(other, ctx.mainBranch));
+    }
 
     const { overlaps, contract_warnings: contractWarnings } = await analyzeTask(
       ctx.db,
       cwd,
+      ctx.mainBranch,
       task,
       others,
       myFiles,

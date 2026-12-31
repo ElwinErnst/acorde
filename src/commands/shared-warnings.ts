@@ -1,4 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite';
+import { git } from '../git.ts';
 import { matchGlob } from '../glob.ts';
 import { changedFiles } from '../diff.ts';
 import { captureSignature, changedExportedSymbols } from '../symbols.ts';
@@ -39,9 +40,11 @@ export function touchesOf(db: DatabaseSync, taskId: string): string[] {
   ).map((r) => r.glob);
 }
 
-export async function taskChangedFiles(task: TaskRow): Promise<string[]> {
+export async function taskChangedFiles(task: TaskRow, mainBranch: string): Promise<string[]> {
   try {
-    return await changedFiles(task.worktree_path, task.base_commit);
+    // diff against main's merge-base, not the original base_commit: after the
+    // task merges a landed main, main's changes are not the task's changes
+    return await changedFiles(task.worktree_path, mainBranch);
   } catch {
     return []; // their worktree may be gone
   }
@@ -52,6 +55,7 @@ export async function taskChangedFiles(task: TaskRow): Promise<string[]> {
 export async function analyzeTask(
   db: DatabaseSync,
   gitCwd: string,
+  mainBranch: string,
   task: TaskRow,
   others: TaskRow[],
   myFiles: string[],
@@ -89,12 +93,20 @@ export async function analyzeTask(
     }
   }
   // (b) I changed an exported symbol that another active task assumes or scopes
+  let mergeBase = task.base_commit;
+  try {
+    mergeBase = (
+      await git(['merge-base', mainBranch, task.branch], { cwd: gitCwd })
+    ).stdout.trim();
+  } catch {
+    /* fall back to the original base */
+  }
   for (const f of myFiles.filter((f) => CODE_FILE.test(f))) {
     let changed: string[] = [];
     try {
       changed = await changedExportedSymbols({
         repoDir: gitCwd,
-        commitA: task.base_commit,
+        commitA: mergeBase,
         commitB: task.branch,
         file: f,
       });

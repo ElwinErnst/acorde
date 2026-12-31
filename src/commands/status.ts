@@ -6,7 +6,7 @@ export async function runStatus(_argv: string[], cwd: string): Promise<Result> {
   try {
     const all = activeTasks(ctx.db);
     const files = new Map<string, string[]>();
-    for (const t of all) files.set(t.id, await taskChangedFiles(t));
+    for (const t of all) files.set(t.id, await taskChangedFiles(t, ctx.mainBranch));
 
     const tasks = [];
     for (const t of all) {
@@ -14,6 +14,7 @@ export async function runStatus(_argv: string[], cwd: string): Promise<Result> {
       const { overlaps, contract_warnings } = await analyzeTask(
         ctx.db,
         cwd,
+        ctx.mainBranch,
         t,
         others,
         files.get(t.id) ?? [],

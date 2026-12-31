@@ -147,3 +147,40 @@ test('check with nothing to report exits 0 with empty findings', async () => {
     await repo.cleanup();
   }
 });
+
+test('check does not blame a task for main changes it merged in', async () => {
+  const repo = await makeRepo();
+  try {
+    await acorde(['init', '--test-command', 'true'], { cwd: repo.dir });
+    const t1 = await startTask(repo.dir, 'cambiar contrato', ['--touches', 'src/contract.ts']);
+    const t2 = await startTask(repo.dir, 'solo consumer', ['--touches', 'src/consumer.ts']);
+    await writeAndCommit(
+      t1.worktree_path,
+      'src/contract.ts',
+      'export function price(n: number): { net: number; tax: number } {\n  return { net: n, tax: n * 0.21 };\n}\n',
+      'feat: breakdown',
+    );
+    assert.equal((await acorde(['land', '--json'], { cwd: t1.worktree_path })).code, 0);
+
+    // t2 integrates landed main (the move land itself recommends), then does its own work
+    await gitIn(t2.worktree_path)(['merge', 'main']);
+    await writeAndCommit(
+      t2.worktree_path,
+      'src/consumer.ts',
+      'export const c = 1;\n',
+      'feat: consumer',
+    );
+    const r = await acorde(['check', '--json'], { cwd: t2.worktree_path });
+    const out = JSON.parse(r.stdout);
+    assert.ok(!out.out_of_scope.includes('src/contract.ts'), JSON.stringify(out.out_of_scope));
+    assert.ok(
+      !out.contract_warnings.some(
+        (w: { type: string; file: string }) =>
+          w.type === 'i-broke-others' && w.file === 'src/contract.ts',
+      ),
+      JSON.stringify(out.contract_warnings),
+    );
+  } finally {
+    await repo.cleanup();
+  }
+});
