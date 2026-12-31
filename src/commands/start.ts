@@ -2,6 +2,7 @@ import { parseArgs } from 'node:util';
 import { randomBytes } from 'node:crypto';
 import { dirname, resolve } from 'node:path';
 import { git } from '../git.ts';
+import { globsOverlap } from '../glob.ts';
 import { captureSignature } from '../symbols.ts';
 import { UsageError } from '../errors.ts';
 import { requireInit, parseFlags, type Result } from './types.ts';
@@ -80,7 +81,30 @@ export async function runStart(argv: string[], cwd: string): Promise<Result> {
     );
     for (const a of assumes) insAssume.run(taskId, a.file, a.symbol, a.signature);
 
-    const warnings: unknown[] = [];
+    // case A: warn (never block) when declared scopes cross another active task
+    const warnings: Array<{
+      type: string;
+      other_task: string;
+      other_intent: string;
+      globs: [string, string];
+    }> = [];
+    const others = ctx.db
+      .prepare(
+        "SELECT t.id, t.intent, g.glob FROM tasks t JOIN touches g ON g.task_id = t.id WHERE t.status = 'active' AND t.id <> ?",
+      )
+      .all(taskId) as Array<{ id: string; intent: string; glob: string }>;
+    for (const mine of values.touches ?? []) {
+      for (const other of others) {
+        if (globsOverlap(mine, other.glob)) {
+          warnings.push({
+            type: 'overlap',
+            other_task: other.id,
+            other_intent: other.intent,
+            globs: [mine, other.glob],
+          });
+        }
+      }
+    }
     const data = {
       task_id: taskId,
       branch,
@@ -93,6 +117,10 @@ export async function runStart(argv: string[], cwd: string): Promise<Result> {
       `  branch:   ${branch}`,
       `  worktree: ${worktreePath}`,
       `  base:     ${baseCommit.slice(0, 7)} (${ctx.mainBranch})`,
+      ...warnings.map(
+        (w) =>
+          `  warning: scope overlaps task ${w.other_task} ("${w.other_intent}"): ${w.globs[0]} ↔ ${w.globs[1]}`,
+      ),
     ].join('\n');
     return { code: 0, data, human };
   } finally {
