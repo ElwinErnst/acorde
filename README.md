@@ -1,43 +1,81 @@
 # Acorde
 
-Capa local sobre Git que coordina varios agentes de código trabajando en paralelo
-(5–10 worktrees sobre el mismo repo) y **serializa la entrada a `main`**.
+**Git y GitHub se volvieron el cuello de botella del desarrollo agéntico. Acorde es una
+propuesta concreta, local y open source para destrabarlo.**
 
 ## El problema
 
-Git compara **líneas**, no **comportamiento**. Dos agentes pueden pasar sus tests por
-separado, mergear sin ningún conflicto… y romper `main` igual: uno cambió un contrato
-(la firma de una función) que el otro seguía usando con la forma vieja, en otro archivo.
+Las herramientas que usamos para integrar código fueron diseñadas para equipos de
+humanos que colaboran a ritmo humano: una rama por persona, un PR por vez, revisión
+manual, merge cuando alguien tiene tiempo. Hoy un solo desarrollador lanza 5–10 agentes
+de código en paralelo sobre el mismo repo, y ese modelo cruje por dos lados:
 
-Acorde ataca exactamente eso:
+1. **Git compara líneas, no comportamiento.** Dos agentes pasan sus tests por separado,
+   Git los mergea sin un solo conflicto… y `main` queda roto igual: uno cambió un
+   contrato (la firma de una función) que el otro seguía usando con la forma vieja,
+   en otro archivo. El merge "limpio" es una mentira silenciosa.
+2. **La integración es serial y tardía.** Los choques se descubren al final — en el PR,
+   en CI, o peor, en `main` — cuando ya duelen. Con agentes generando cambios a ritmo
+   de máquina, el costo de descubrir tarde se multiplica.
 
-1. **Declarás por adelantado** intención, alcance (`--touches`) y contratos que asumís
-   estables (`--assumes file#symbol`); te avisa temprano si te cruzás con otra tarea.
-2. **`check`** compara lo declarado con el diff real y simula el merge con las demás
-   tareas activas, sin tocar nada.
-3. **`land`** encola, mergea con `main` en un worktree temporal, corre los tests y
-   avanza `main` con un compare-and-swap atómico (`git update-ref`). Si algo falla,
-   `main` queda intacto y te dice qué chocó.
+## La solución que proponemos
 
-## Requisitos
+Acorde es una **capa local sobre Git** (sin servidor, sin cuenta, sin nube) que
+coordina N agentes trabajando en worktrees paralelos del mismo repo. Tres ideas:
+
+1. **Declarar por adelantado.** Cada tarea arranca declarando intención, alcance
+   (`--touches`) y los contratos que asume estables (`--assumes file#symbol`). Acorde
+   captura la firma real del símbolo en ese momento y avisa temprano si dos tareas se
+   cruzan (criterio A).
+2. **Comparar lo declarado con lo real, antes de integrar.** `check` contrasta el diff
+   real con el alcance declarado, detecta solapamientos, avisa si un contrato asumido
+   cambió en la rama de otra tarea, y **simula el merge** con cada tarea activa sin
+   tocar nada.
+3. **Serializar la entrada a `main` con una verificación de comportamiento.** `land`
+   encola (lock de dos fases con recuperación ante crashes), mergea con `main` en un
+   worktree temporal, **verifica los contratos asumidos contra el `main` actual**,
+   corre los tests, y solo avanza `main` con un compare-and-swap atómico
+   (`git update-ref <main> <merge> <esperado>`). Si cualquier cosa falla, `main` queda
+   intacto y el agente recibe un código de salida y un JSON que explican exactamente
+   qué chocó — para que pueda reaccionar solo.
+
+El caso que lo resume (y la razón de ser del proyecto): un agente cambia
+`price(n): number` a `price(n): { net, tax }` y landea; otro agente, que declaró
+`--assumes src/contract.ts#price`, escribió un consumidor con el contrato viejo en
+**otro archivo**. Git mergearía limpio. Acorde bloquea el segundo `land` con código 3,
+muestra ambas firmas, y `main` sigue verde. Corré `bash demo/caso-b.sh` y miralo.
+
+## Por qué local y sobre Git (no en vez de Git)
+
+Git es excelente como base de datos de contenido e historial; el problema es la capa de
+**coordinación** encima. Acorde no reemplaza nada: usa ramas, worktrees, merges no-ff,
+`git notes` (intención + supuestos + resultado de tests junto a cada merge, ref
+`refs/notes/acorde`) y refs atómicas. Cualquier agente que ejecute comandos puede
+usarlo hoy, con cualquier harness (Claude Code, Codex, lo que sea), porque la interfaz
+son comandos con `--json` y códigos de salida claros.
+
+## Requisitos e instalación
 
 - Node.js ≥ 26 (SQLite, test runner y ejecución de TypeScript son nativos).
 - Git.
 - Única dependencia: `typescript` (para analizar firmas de símbolos TS/JS).
 
+```bash
+git clone <este-repo> && cd acorde && npm install
+npm link        # o invocá node src/cli.ts directamente
+```
+
 ## Uso
 
 ```bash
-npm install            # instala typescript (única dependencia)
-
 # en tu repo:
-acorde init --test-command "npm test"        # guarda config en .git/acorde/acorde.db
+acorde init --test-command "npm test"        # config en .git/acorde/acorde.db
 acorde start "agregar descuentos" --touches 'src/precios/**' --assumes 'src/api.ts#cotizar'
-# → crea rama acorde/<id> + worktree; trabajá ahí
+# → crea rama acorde/<id> + worktree; el agente trabaja ahí
 acorde status          # tareas activas, diffs reales, riesgos
 acorde check           # fuera de alcance, solapamientos, contratos, merge simulado
 acorde land            # serializado; corre tests; solo avanza main si todo pasa
-acorde land --no-wait  # no espera el turno: si está ocupado devuelve 6
+acorde land --no-wait  # si está ocupado devuelve 6 en vez de esperar
 ```
 
 Todos los comandos aceptan `--json` (`{ ok, code, ... }`, mismo código de salida).
@@ -52,18 +90,8 @@ Todos los comandos aceptan `--json` (`{ ok, code, ... }`, mismo código de salid
 | 5 | `main` se movió durante `land` (reintentá) |
 | 6 | Ocupado: otro `land` tiene el lock (solo con `--no-wait`) |
 
-`land` guarda intención, supuestos y resultado de tests junto al merge commit en
-`git notes` (ref `refs/notes/acorde`): `git notes --ref refs/notes/acorde show <merge>`.
-
-## La demo (caso B)
-
-```bash
-bash demo/caso-b.sh
-```
-
-Dos agentes, archivos distintos, cero conflicto de líneas: el primero cambia la firma
-de `price`, el segundo la asumió con `--assumes`. Git mergearía limpio; Acorde bloquea
-el segundo `land` con código 3 mostrando ambas firmas, y `main` queda intacto.
+`acorde init` imprime un snippet para pegar en `AGENTS.md` / `CLAUDE.md`, así tus
+agentes aprenden el flujo sin que les expliques nada.
 
 ## Qué NO detecta Acorde (límites honestos)
 
@@ -79,13 +107,32 @@ el segundo `land` con código 3 mostrando ambas firmas, y `main` queda intacto.
   precisión. Funciones sobrecargadas: mejor esfuerzo.
 
 Acorde **reduce** la clase de fallos "mergea limpio pero rompe main"; no promete
-eliminar todos los conflictos semánticos.
+eliminar todos los conflictos semánticos. Desconfiá de cualquier herramienta que
+prometa lo contrario.
 
 ## Cómo funciona por dentro
 
-- Estado compartido entre worktrees en SQLite: `<git-common-dir>/acorde/acorde.db`.
+- Estado compartido entre worktrees en SQLite nativo: `<git-common-dir>/acorde/acorde.db`.
 - Git siempre vía `execFile` con argumentos en array (nunca strings de shell); la única
   excepción es tu `test_command`, que es tuyo y corre con shell.
-- `land` serializa con un lock lógico de dos fases (transacción corta + heartbeat);
-  un lock de un proceso muerto o con heartbeat vencido se recupera solo, y los
-  worktrees temporales huérfanos (`acorde-land-*`) se limpian al inicio de cada `land`.
+- `land` serializa con un lock lógico de dos fases (transacción corta + heartbeat); el
+  trabajo largo corre fuera de la transacción. Un lock de un proceso muerto o con
+  heartbeat vencido se recupera solo, y los worktrees temporales huérfanos
+  (`acorde-land-*`) los limpia el siguiente que toma el lock.
+- Tests: `node --test`, con repos Git reales en directorios temporales — incluyendo
+  lands concurrentes de verdad y un `kill -9` a mitad de un land.
+
+## Colaborá
+
+Esto es una propuesta, no una verdad revelada. Está abierto justamente porque el
+problema es de todos los que estamos construyendo con agentes:
+
+- **Probalo** en tu flujo real con agentes y contá qué bloqueó bien y qué molestó.
+- **Issues y PRs bienvenidos.** Ideas donde hay campo para jugar: análisis de símbolos
+  para otros lenguajes, auto-detección más rica (grafo de referencias), estrategias de
+  rebase asistido cuando un contrato se rompe, integración con harnesses de agentes.
+- Antes de un PR: `npm test` (la suite usa repos Git reales y cubre los casos A–D).
+
+## Licencia
+
+[MIT](LICENSE).

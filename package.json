@@ -2,6 +2,7 @@
   "name": "acorde",
   "version": "0.1.0",
   "description": "Local layer over Git that coordinates parallel coding agents and serializes landing on main",
+  "license": "MIT",
   "type": "module",
   "bin": {
     "acorde": "./bin/acorde.js"
