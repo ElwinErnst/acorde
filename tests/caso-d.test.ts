@@ -93,3 +93,23 @@ test('tryAcquire steals a lock whose heartbeat went stale even with a live pid',
     await repo.cleanup();
   }
 });
+
+test('tryAcquire treats a briefly locked db as "not acquired", never throws', async () => {
+  const repo = await makeRepo();
+  try {
+    const common = await findCommonDir(repo.dir);
+    const holder = openDb(common);
+    const contender = openDb(common);
+    contender.exec('PRAGMA busy_timeout = 0'); // make contention immediate
+    holder.exec('BEGIN IMMEDIATE'); // someone else is mid-transaction
+    try {
+      assert.equal(tryAcquire(contender, 'impaciente'), false);
+    } finally {
+      holder.exec('ROLLBACK');
+      holder.close();
+      contender.close();
+    }
+  } finally {
+    await repo.cleanup();
+  }
+});

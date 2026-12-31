@@ -55,8 +55,10 @@ export function openDb(commonDir: string): DatabaseSync {
   const dir = join(commonDir, 'acorde');
   mkdirSync(dir, { recursive: true });
   const db = new DatabaseSync(join(dir, 'acorde.db'));
-  db.exec('PRAGMA journal_mode = WAL');
+  // busy_timeout FIRST: every later statement (including the WAL switch) must
+  // wait out transient contention instead of throwing SQLITE_BUSY
   db.exec('PRAGMA busy_timeout = 5000');
+  db.exec('PRAGMA journal_mode = WAL');
   db.exec(SCHEMA);
   db.prepare('INSERT OR IGNORE INTO land_lock (id, holder_pid) VALUES (1, NULL)').run();
   db.prepare("INSERT OR IGNORE INTO meta (key, value) VALUES ('schema_version', '1')").run();

@@ -30,7 +30,9 @@ async function main(): Promise<void> {
   } catch (err) {
     const code = err instanceof UsageError ? err.code : 1;
     const message = err instanceof Error ? err.message : String(err);
-    result = { code, data: { error: message }, human: `error: ${message}` };
+    const debug =
+      process.env.ACORDE_DEBUG && err instanceof Error ? { stack: err.stack } : undefined;
+    result = { code, data: { error: message, ...debug }, human: `error: ${message}` };
   }
   if (json) {
     console.log(JSON.stringify({ ok: result.code === 0, code: result.code, ...result.data }));

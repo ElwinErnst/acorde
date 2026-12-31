@@ -13,10 +13,20 @@ function pidAlive(pid: number): boolean {
   }
 }
 
+function isBusy(err: unknown): boolean {
+  return err instanceof Error && /database is locked|SQLITE_BUSY/i.test(err.message);
+}
+
 // Phase 1 of the two-phase lock: a short BEGIN IMMEDIATE transaction that
 // takes the single land_lock row. The long merge+tests work runs OUTSIDE it.
 export function tryAcquire(db: DatabaseSync, taskId: string): boolean {
-  db.exec('BEGIN IMMEDIATE');
+  try {
+    db.exec('BEGIN IMMEDIATE');
+  } catch (err) {
+    // another process is mid-transaction: we simply did not get it this round
+    if (isBusy(err)) return false;
+    throw err;
+  }
   try {
     const row = db.prepare('SELECT holder_pid, heartbeat FROM land_lock WHERE id = 1').get() as {
       holder_pid: number | null;
@@ -41,21 +51,35 @@ export function tryAcquire(db: DatabaseSync, taskId: string): boolean {
     } catch {
       /* already rolled back */
     }
+    if (isBusy(err)) return false;
     throw err;
   }
 }
 
 export function beat(db: DatabaseSync): void {
-  db.prepare('UPDATE land_lock SET heartbeat = ? WHERE id = 1 AND holder_pid = ?').run(
-    Date.now(),
-    process.pid,
-  );
+  try {
+    db.prepare('UPDATE land_lock SET heartbeat = ? WHERE id = 1 AND holder_pid = ?').run(
+      Date.now(),
+      process.pid,
+    );
+  } catch (err) {
+    // a missed beat under momentary contention is fine; the threshold is generous
+    if (!isBusy(err)) throw err;
+  }
 }
 
 export function release(db: DatabaseSync): void {
-  db.prepare(
-    'UPDATE land_lock SET holder_pid = NULL, holder_task = NULL, acquired_at = NULL, heartbeat = NULL WHERE id = 1 AND holder_pid = ?',
-  ).run(process.pid);
+  for (let attempt = 0; ; attempt++) {
+    try {
+      db.prepare(
+        'UPDATE land_lock SET holder_pid = NULL, holder_task = NULL, acquired_at = NULL, heartbeat = NULL WHERE id = 1 AND holder_pid = ?',
+      ).run(process.pid);
+      return;
+    } catch (err) {
+      // never leave the lock held over transient contention; stale recovery is the last resort
+      if (!isBusy(err) || attempt >= 10) throw err;
+    }
+  }
 }
 
 export function holderTask(db: DatabaseSync): string | null {
