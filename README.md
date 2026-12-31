@@ -1,138 +1,175 @@
 # Acorde
 
-**Git y GitHub se volvieron el cuello de botella del desarrollo agéntico. Acorde es una
-propuesta concreta, local y open source para destrabarlo.**
+**Git's data model is fine for agents. Git's *interaction model* was designed for people.
+Acorde replaces the interaction model, not the plumbing.**
 
-## El problema
+*Leé esto en español: [README.es.md](README.es.md).*
 
-Las herramientas que usamos para integrar código fueron diseñadas para equipos de
-humanos que colaboran a ritmo humano: una rama por persona, un PR por vez, revisión
-manual, merge cuando alguien tiene tiempo. Hoy un solo desarrollador lanza 5–10 agentes
-de código en paralelo sobre el mismo repo, y ese modelo cruje por dos lados:
+## The problem
 
-1. **Git compara líneas, no comportamiento.** Dos agentes pasan sus tests por separado,
-   Git los mergea sin un solo conflicto… y `main` queda roto igual: uno cambió un
-   contrato (la firma de una función) que el otro seguía usando con la forma vieja,
-   en otro archivo. El merge "limpio" es una mentira silenciosa.
-2. **La integración es serial y tardía.** Los choques se descubren al final — en el PR,
-   en CI, o peor, en `main` — cuando ya duelen. Con agentes generando cambios a ritmo
-   de máquina, el costo de descubrir tarde se multiplica.
+Git was designed for humans collaborating at human pace: one branch per person, one PR
+at a time, manual review, merge when someone has time. Agents don't work like that.
+Today one developer orchestrates 5–10 coding agents in parallel on the same repo —
+different contexts, different machines, subagents spawning subagents — and git's
+people-shaped interaction model cracks in three places:
 
-## La solución que proponemos
+1. **Git compares lines, not behavior.** Two agents pass their own tests, git merges
+   them with zero conflicts… and `main` breaks anyway: one changed a contract (a
+   function signature) the other still used with the old shape, in a different file.
+   The "clean" merge is a silent lie.
+2. **Integration is serial and late.** Collisions surface at the end — in the PR, in
+   CI, or worse, on `main` — when they already hurt. With agents producing changes at
+   machine speed, the cost of discovering late multiplies.
+3. **Context doesn't travel.** Git records *what* changed. Agents also need *why*:
+   the intent, the assumptions, the test evidence, which agent did it and on whose
+   behalf. People reconstruct that from memory and Slack; agents can't.
 
-Acorde es una **capa local sobre Git** (sin servidor, sin cuenta, sin nube) que
-coordina N agentes trabajando en worktrees paralelos del mismo repo. Tres ideas:
+## What Acorde does
 
-1. **Declarar por adelantado.** Cada tarea arranca declarando intención, alcance
-   (`--touches`) y los contratos que asume estables (`--assumes file#symbol`). Acorde
-   captura la firma real del símbolo en ese momento y avisa temprano si dos tareas se
-   cruzan (criterio A).
-2. **Comparar lo declarado con lo real, antes de integrar.** `check` contrasta el diff
-   real con el alcance declarado, detecta solapamientos, avisa si un contrato asumido
-   cambió en la rama de otra tarea, y **simula el merge** con cada tarea activa sin
-   tocar nada.
-3. **Serializar la entrada a `main` con una verificación de comportamiento.** `land`
-   encola (lock de dos fases con recuperación ante crashes), mergea con `main` en un
-   worktree temporal, **verifica los contratos asumidos contra el `main` actual**,
-   corre los tests, y solo avanza `main` con un compare-and-swap atómico
-   (`git update-ref <main> <merge> <esperado>`). Si cualquier cosa falla, `main` queda
-   intacto y el agente recibe un código de salida y un JSON que explican exactamente
-   qué chocó — para que pueda reaccionar solo.
+Acorde is a **local coordination layer over git** — no server, no account, no cloud.
+The coordination point is your existing git repo and its remote. Three mechanics:
 
-El caso que lo resume (y la razón de ser del proyecto): un agente cambia
-`price(n): number` a `price(n): { net, tax }` y landea; otro agente, que declaró
-`--assumes src/contract.ts#price`, escribió un consumidor con el contrato viejo en
-**otro archivo**. Git mergearía limpio. Acorde bloquea el segundo `land` con código 3,
-muestra ambas firmas, y `main` sigue verde. Corré `bash demo/caso-b.sh` y miralo.
+1. **Declare up front.** Every task starts by declaring intent, scope (`--touches`),
+   the contracts it assumes stable (`--assumes file#symbol`), and optionally which
+   agent is doing the work (`--agent`, `--parent-task` for subagent lineage). Acorde
+   captures the real signature of each assumed symbol at that moment and warns early
+   when two tasks cross.
+2. **Compare declared vs. real, before integrating.** `check` contrasts the real diff
+   with the declared scope, detects overlaps, warns when an assumed contract changed
+   in another task's branch, and **simulates the merge** against every active task
+   without touching anything.
+3. **Serialize entry to `main` with a behavior check.** `land` queues up (two-phase
+   lock with crash recovery), merges with `main` in a temp worktree, **re-verifies the
+   assumed contracts against current `main`**, runs your tests, and only advances
+   `main` with an atomic compare-and-swap. If anything fails, `main` stays untouched
+   and the agent gets an exit code and a JSON payload explaining exactly what
+   collided — so it can react on its own.
 
-## Por qué local y sobre Git (no en vez de Git)
+The case that sums it up (and the project's reason to exist): agent 1 changes
+`price(n): number` to `price(n): { net, tax }` and lands. Agent 2 declared
+`--assumes src/contract.ts#price` and wrote a consumer of the old contract in a
+**different file**. Git would merge clean. Acorde blocks the second `land` with exit
+code 3, prints both signatures, and `main` stays green. Run `bash demo/caso-b.sh` and
+watch it happen.
 
-Git es excelente como base de datos de contenido e historial; el problema es la capa de
-**coordinación** encima. Acorde no reemplaza nada: usa ramas, worktrees, merges no-ff,
-`git notes` (intención + supuestos + resultado de tests junto a cada merge, ref
-`refs/notes/acorde`) y refs atómicas. Cualquier agente que ejecute comandos puede
-usarlo hoy, con cualquier harness (Claude Code, Codex, lo que sea), porque la interfaz
-son comandos con `--json` y códigos de salida claros.
+## Install
 
-## Requisitos e instalación
-
-- Node.js ≥ 26 (SQLite, test runner y ejecución de TypeScript son nativos).
+- Node.js ≥ 26 (SQLite, test runner, and TypeScript execution are native).
 - Git.
-- Única dependencia: `typescript` (para analizar firmas de símbolos TS/JS).
+- Single dependency: `typescript` (to analyze TS/JS symbol signatures).
 
 ```bash
-git clone <este-repo> && cd acorde && npm install
-npm link        # o invocá node src/cli.ts directamente
+git clone <this-repo> && cd acorde && npm install
+npm link        # or invoke node src/cli.ts directly
 ```
 
-## Uso
+## Usage
 
 ```bash
-# en tu repo:
-acorde init --test-command "npm test"        # config en .git/acorde/acorde.db
-acorde start "agregar descuentos" --touches 'src/precios/**' --assumes 'src/api.ts#cotizar'
-# → crea rama acorde/<id> + worktree; el agente trabaja ahí
-acorde status          # tareas activas, diffs reales, riesgos
-acorde check           # fuera de alcance, solapamientos, contratos, merge simulado
-acorde land            # serializado; corre tests; solo avanza main si todo pasa
-acorde land --no-wait  # si está ocupado devuelve 6 en vez de esperar
+# in your repo:
+acorde init --test-command "npm test"        # config in .git/acorde/acorde.db
+acorde start "add discounts" --touches 'src/pricing/**' --assumes 'src/api.ts#quote' \
+             --agent claude-1 --parent-task <id>   # identity/lineage are optional
+# → creates branch acorde/<id> + worktree; the agent works there
+acorde status          # active tasks, real diffs, risks, agent lineage
+acorde check           # out-of-scope files, overlaps, contracts, simulated merge
+acorde land            # serialized; runs tests; only advances main if all passes
+acorde land --no-wait  # if busy, returns 6 instead of waiting
+acorde sync            # push/fetch the audit+context notes to your git remote
 ```
 
-Todos los comandos aceptan `--json` (`{ ok, code, ... }`, mismo código de salida).
+`acorde init` prints a snippet to paste into `AGENTS.md` / `CLAUDE.md`, so your agents
+learn the flow without you explaining anything.
 
-| Código | Significado |
-|--------|-------------|
+## The agent protocol
+
+Agents don't read docs — they read exit codes and JSON. Every command accepts `--json`
+(`{ ok, code, ... }`, mirrored by the exit code):
+
+| Code | Meaning |
+|------|---------|
 | 0 | OK |
-| 1 | Error de uso / entorno (incluye conflicto real de merge en `land`) |
-| 2 | Hallazgos de `check` |
-| 3 | Contrato roto (`--assumes` cambió en `main`) |
-| 4 | Tests fallaron en `land` |
-| 5 | `main` se movió durante `land` (reintentá) |
-| 6 | Ocupado: otro `land` tiene el lock (solo con `--no-wait`) |
+| 1 | Usage / environment error (includes a real merge conflict in `land`) |
+| 2 | `check` findings |
+| 3 | Broken contract (an `--assumes` changed on `main`) |
+| 4 | Tests failed in `land` |
+| 5 | `main` moved during `land` (retry) |
+| 6 | Busy: another `land` holds the lock, or `sync` lost the race twice |
 
-`acorde init` imprime un snippet para pegar en `AGENTS.md` / `CLAUDE.md`, así tus
-agentes aprenden el flujo sin que les expliques nada.
+These shapes are a frozen, versioned contract — see **[docs/protocol.md](docs/protocol.md)**.
+That spec is what makes "designed for agents" falsifiable: if a field or code changes
+meaning, that's a breaking change, not a patch.
 
-## Qué NO detecta Acorde (límites honestos)
+**Context travels with the changes.** Every landed merge carries a git note
+(`refs/notes/acorde`) with the intent, the assumed contracts and their signatures, the
+test evidence, and the agent lineage (`agent_id`, `parent_task_id` — also stamped as
+`Acorde-Agent:` / `Acorde-Parent-Task:` commit trailers). `acorde sync` pushes and
+fetches those notes through your existing remote: another developer — or another
+machine running its own agents — sees not just what landed, but why, under which
+assumptions, and which agent did it.
 
-- **Conflictos semánticos sin firma de por medio**: cambios de comportamiento interno
-  que no alteran la firma del símbolo, efectos en runtime, datos.
-- **Otros lenguajes**: el análisis de símbolos es solo TS/JS en v1.
-- **Lo que tus tests no cubren**: `land` corre el `test_command` que le diste; sin un
-  test que ejercite la integración, no hay garantía.
-- **Contratos no declarados**: sin `--assumes` no hay bloqueo duro; la auto-detección
-  de símbolos exportados cambiados es solo **advertencia** en `check`/`status`.
-- **Firmas muy inferidas entre archivos**: el análisis arranca del archivo del símbolo;
-  retornos sin anotar que dependen de tipos de otros archivos pueden no capturarse con
-  precisión. Funciones sobrecargadas: mejor esfuerzo.
+## Why a layer over git — not a fork, not a platform
 
-Acorde **reduce** la clase de fallos "mergea limpio pero rompe main"; no promete
-eliminar todos los conflictos semánticos. Desconfiá de cualquier herramienta que
-prometa lo contrario.
+Git is excellent as a content-addressed database with atomic refs and a distributed
+sync protocol. The problem is the **interaction layer** on top, and that layer is
+metadata and protocol — not storage format. So Acorde doesn't replace anything: it
+uses branches, worktrees, no-ff merges, `git notes`, and atomic ref updates, and it
+stays 100% compatible with GitHub, CI, and teammates running plain git. (Jujutsu
+proved this path: rethink the conceptual layer, keep the git object store.)
 
-## Cómo funciona por dentro
+**Non-goals, permanently:** no server, no accounts, no cloud, no daemon, no fork of
+git. The coordination point is your existing git remote.
 
-- Estado compartido entre worktrees en SQLite nativo: `<git-common-dir>/acorde/acorde.db`.
-- Git siempre vía `execFile` con argumentos en array (nunca strings de shell); la única
-  excepción es tu `test_command`, que es tuyo y corre con shell.
-- `land` serializa con un lock lógico de dos fases (transacción corta + heartbeat); el
-  trabajo largo corre fuera de la transacción. Un lock de un proceso muerto o con
-  heartbeat vencido se recupera solo, y los worktrees temporales huérfanos
-  (`acorde-land-*`) los limpia el siguiente que toma el lock.
-- Tests: `node --test`, con repos Git reales en directorios temporales — incluyendo
-  lands concurrentes de verdad y un `kill -9` a mitad de un land.
+## What Acorde does NOT detect (honest limits)
 
-## Colaborá
+- **Semantic conflicts with no signature involved**: internal behavior changes,
+  runtime effects, data.
+- **Other languages**: symbol analysis is TS/JS only in v1.
+- **Whatever your tests don't cover**: `land` runs the `test_command` you gave it;
+  without a test exercising the integration, there is no guarantee.
+- **Undeclared contracts**: without `--assumes` there is no hard block; auto-detection
+  of changed exported symbols is a **warning** in `check`/`status` only.
+- **Heavily inferred cross-file signatures**: analysis starts from the symbol's file;
+  unannotated return types depending on other files may not be captured precisely.
+  Overloaded functions: best effort.
 
-Esto es una propuesta, no una verdad revelada. Está abierto justamente porque el
-problema es de todos los que estamos construyendo con agentes:
+Acorde **reduces** the class of "merges clean but breaks main" failures; it does not
+promise to eliminate semantic conflicts. Distrust any tool that promises otherwise.
 
-- **Probalo** en tu flujo real con agentes y contá qué bloqueó bien y qué molestó.
-- **Issues y PRs bienvenidos.** Ideas donde hay campo para jugar: análisis de símbolos
-  para otros lenguajes, auto-detección más rica (grafo de referencias), estrategias de
-  rebase asistido cuando un contrato se rompe, integración con harnesses de agentes.
-- Antes de un PR: `npm test` (la suite usa repos Git reales y cubre los casos A–D).
+## How it works inside
 
-## Licencia
+- Shared state across worktrees in native SQLite: `<git-common-dir>/acorde/acorde.db`.
+- Git always via `execFile` with args arrays (never shell strings); the single
+  exception is your `test_command`, which is yours and runs with shell.
+- `land` serializes with a two-phase logical lock (short transaction + heartbeat); the
+  long work runs outside the transaction. A lock held by a dead process or with an
+  expired heartbeat recovers on its own, and orphan temp worktrees (`acorde-land-*`)
+  are cleaned by the next lock holder.
+- Tests: `node --test`, against real git repos in temp directories — including truly
+  concurrent lands and a `kill -9` mid-land.
+
+## Roadmap
+
+- **v0.3 — coordination over the wire.** Task registry mirrored to `refs/acorde/tasks/*`
+  on your remote; the land lock becomes a lease ref acquired by server-side
+  compare-and-swap (`--force-with-lease` semantics). Agents on *different machines*
+  coordinate through the remote itself — still no server.
+- **v0.4 — contracts beyond TypeScript.** A pluggable `ContractCapture` seam, a
+  `--capture-cmd` escape hatch so any language works day one, and tree-sitter capture
+  for the first non-TS language.
+
+## Contributing
+
+This is a proposal, not revealed truth. It's open precisely because the problem
+belongs to everyone building with agents:
+
+- **Try it** in your real agent workflow and tell us what blocked well and what got
+  in the way.
+- **Issues and PRs welcome.** Room to play: symbol analysis for other languages,
+  richer auto-detection (reference graph), assisted rebase when a contract breaks,
+  agent-harness integrations.
+- Before a PR: `npm test` (the suite uses real git repos and covers cases A–D).
+
+## License
 
 [MIT](LICENSE).
