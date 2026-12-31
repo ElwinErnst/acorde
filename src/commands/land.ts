@@ -16,6 +16,8 @@ interface TaskRow {
   intent: string;
   branch: string;
   base_commit: string;
+  agent_id: string | null;
+  parent_task_id: string | null;
 }
 
 export async function runLand(argv: string[], cwd: string): Promise<Result> {
@@ -26,7 +28,7 @@ export async function runLand(argv: string[], cwd: string): Promise<Result> {
   try {
     const branch = (await git(['rev-parse', '--abbrev-ref', 'HEAD'], { cwd })).stdout.trim();
     const task = ctx.db
-      .prepare("SELECT id, intent, branch, base_commit FROM tasks WHERE branch = ? AND status = 'active'")
+      .prepare("SELECT id, intent, branch, base_commit, agent_id, parent_task_id FROM tasks WHERE branch = ? AND status = 'active'")
       .get(branch) as TaskRow | undefined;
     if (!task) {
       throw new UsageError(`no active acorde task for branch ${branch} — run land inside a task worktree`);
@@ -108,11 +110,17 @@ export async function runLand(argv: string[], cwd: string): Promise<Result> {
       tmpBase = await mkdtemp(join(tmpdir(), 'acorde-land-'));
       const tmpWt = join(tmpBase, 'wt');
       await git(['worktree', 'add', '--detach', tmpWt, expected], { cwd });
+      // lineage trailers go on the merge commit itself; without the identity
+      // flags the message stays byte-identical to previous versions
+      const trailers = [
+        ...(task.agent_id != null ? [`Acorde-Agent: ${task.agent_id}`] : []),
+        ...(task.parent_task_id != null ? [`Acorde-Parent-Task: ${task.parent_task_id}`] : []),
+      ];
+      const mergeMessage =
+        `acorde: land ${task.id}: ${task.intent}` +
+        (trailers.length > 0 ? `\n\n${trailers.join('\n')}` : '');
       try {
-        await git(
-          ['merge', '--no-ff', '-m', `acorde: land ${task.id}: ${task.intent}`, task.branch],
-          { cwd: tmpWt },
-        );
+        await git(['merge', '--no-ff', '-m', mergeMessage, task.branch], { cwd: tmpWt });
       } catch (err) {
         if (err instanceof GitError) {
           return fail(ctx.db, queueId, {
@@ -164,6 +172,9 @@ export async function runLand(argv: string[], cwd: string): Promise<Result> {
       const note = JSON.stringify({
         task_id: task.id,
         intent: task.intent,
+        // keys absent (not null) when the task has no identity/lineage
+        ...(task.agent_id != null ? { agent_id: task.agent_id } : {}),
+        ...(task.parent_task_id != null ? { parent_task_id: task.parent_task_id } : {}),
         assumes: assumes.map((a) => ({ ...a, signature_at_land: a.signature_at_start })),
         tests: { command: ctx.testCommand, ok: true, output_tail: tests.tail },
       });

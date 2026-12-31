@@ -35,6 +35,8 @@ export async function runStart(argv: string[], cwd: string): Promise<Result> {
         touches: { type: 'string', multiple: true },
         assumes: { type: 'string', multiple: true },
         path: { type: 'string' },
+        agent: { type: 'string' },
+        'parent-task': { type: 'string' },
       },
       allowPositionals: true,
     }),
@@ -47,6 +49,15 @@ export async function runStart(argv: string[], cwd: string): Promise<Result> {
   }
   const ctx = await requireInit(cwd);
   try {
+    // lineage must point at a real task — validate BEFORE creating branch or worktree
+    const parentTaskId = values['parent-task'] ?? null;
+    if (parentTaskId !== null) {
+      const parent = ctx.db.prepare('SELECT id FROM tasks WHERE id = ?').get(parentTaskId);
+      if (!parent) {
+        throw new UsageError(`--parent-task ${parentTaskId} does not match any known task id`);
+      }
+    }
+
     const baseCommit = (await git(['rev-parse', ctx.mainBranch], { cwd })).stdout.trim();
 
     // validate every assumed contract BEFORE creating branch or worktree
@@ -93,9 +104,9 @@ export async function runStart(argv: string[], cwd: string): Promise<Result> {
     const now = Date.now();
     ctx.db
       .prepare(
-        'INSERT INTO tasks (id, intent, branch, worktree_path, base_commit, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+        'INSERT INTO tasks (id, intent, branch, worktree_path, base_commit, status, created_at, updated_at, agent_id, parent_task_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
       )
-      .run(taskId, intent, branch, worktreePath, baseCommit, 'active', now, now);
+      .run(taskId, intent, branch, worktreePath, baseCommit, 'active', now, now, values.agent ?? null, parentTaskId);
     const insTouch = ctx.db.prepare('INSERT INTO touches (task_id, glob) VALUES (?, ?)');
     for (const glob of values.touches ?? []) insTouch.run(taskId, glob);
     const insAssume = ctx.db.prepare(

@@ -16,7 +16,9 @@ CREATE TABLE IF NOT EXISTS tasks (
   base_commit   TEXT NOT NULL,
   status        TEXT NOT NULL,
   created_at    INTEGER NOT NULL,
-  updated_at    INTEGER NOT NULL
+  updated_at    INTEGER NOT NULL,
+  agent_id       TEXT,
+  parent_task_id TEXT
 );
 
 CREATE TABLE IF NOT EXISTS touches (
@@ -60,9 +62,20 @@ export function openDb(commonDir: string): DatabaseSync {
   db.exec('PRAGMA busy_timeout = 5000');
   db.exec('PRAGMA journal_mode = WAL');
   db.exec(SCHEMA);
+  migrate(db);
   db.prepare('INSERT OR IGNORE INTO land_lock (id, holder_pid) VALUES (1, NULL)').run();
   db.prepare("INSERT OR IGNORE INTO meta (key, value) VALUES ('schema_version', '1')").run();
   return db;
+}
+
+// additive migrations only: databases created by older versions gain the new
+// nullable columns in place; CREATE TABLE IF NOT EXISTS never alters them
+function migrate(db: DatabaseSync): void {
+  const taskCols = new Set(
+    (db.prepare('PRAGMA table_info(tasks)').all() as Array<{ name: string }>).map((c) => c.name),
+  );
+  if (!taskCols.has('agent_id')) db.exec('ALTER TABLE tasks ADD COLUMN agent_id TEXT');
+  if (!taskCols.has('parent_task_id')) db.exec('ALTER TABLE tasks ADD COLUMN parent_task_id TEXT');
 }
 
 export function getMeta(db: DatabaseSync, key: string): string | undefined {
