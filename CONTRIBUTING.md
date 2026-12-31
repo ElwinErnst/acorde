@@ -27,8 +27,9 @@ El runtime no se ve afectado; la suite es la verificación.
 - Sintaxis TS "erasable only" (compatible con el stripping nativo de Node): sin
   `enum`, sin `namespace`, sin parameter properties.
 - Conventional commits (`feat:`, `fix:`, `test:`, `docs:`...).
-- La tabla de códigos de salida del README es un contrato: cambiarla es una
-  discusión de diseño, no un detalle.
+- [`docs/protocol.md`](docs/protocol.md) es el contrato de compatibilidad con los
+  agentes (códigos de salida, shapes de `--json`, schema de las notes): cambiar su
+  significado es una discusión de diseño y un bump de versión, no un detalle.
 
 ## PRs
 

@@ -4,6 +4,7 @@ import { runStart } from './commands/start.ts';
 import { runLand } from './commands/land.ts';
 import { runCheck } from './commands/check.ts';
 import { runStatus } from './commands/status.ts';
+import { runSync } from './commands/sync.ts';
 import { type Result } from './commands/types.ts';
 
 type Command = (argv: string[], cwd: string) => Promise<Result>;
@@ -14,6 +15,7 @@ const commands: Record<string, Command> = {
   status: runStatus,
   check: runCheck,
   land: runLand,
+  sync: runSync,
 };
 
 async function main(): Promise<void> {
@@ -24,7 +26,7 @@ async function main(): Promise<void> {
   try {
     const fn = cmd ? commands[cmd] : undefined;
     if (!fn) {
-      throw new UsageError(`unknown command: ${cmd ?? '(none)'} — usage: acorde <init|start|status|check|land>`);
+      throw new UsageError(`unknown command: ${cmd ?? '(none)'} — usage: acorde <init|start|status|check|land|sync>`);
     }
     result = await fn(argv, process.cwd());
   } catch (err) {
