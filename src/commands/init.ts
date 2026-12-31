@@ -1,0 +1,45 @@
+import { parseArgs } from 'node:util';
+import { git } from '../git.ts';
+import { findCommonDir } from '../repo.ts';
+import { openDb, setMeta } from '../db.ts';
+import { UsageError } from '../errors.ts';
+import { parseFlags, type Result } from './types.ts';
+
+const SNIPPET = `## Acorde — parallel task coordination
+
+Before coding:   acorde start "<what you will do>" --touches <glob...> --assumes <file#symbol...>
+                 (run from the repo root; then work inside the printed worktree_path)
+While working:   acorde check    # scope drift, overlaps, contract warnings
+To merge:        acorde land     # serialized; runs tests; only advances main if they pass
+Overview:        acorde status
+
+All commands accept --json.
+Exit codes: 0 ok · 1 usage/env · 2 check findings · 3 broken contract · 4 tests failed · 5 main moved · 6 busy.`;
+
+export async function runInit(argv: string[], cwd: string): Promise<Result> {
+  const { values } = parseFlags(() =>
+    parseArgs({
+      args: argv,
+      options: {
+        'test-command': { type: 'string' },
+        'main-branch': { type: 'string' },
+      },
+      allowPositionals: false,
+    }),
+  );
+  const testCommand = values['test-command'];
+  if (!testCommand) throw new UsageError('missing required --test-command <cmd>');
+  const mainBranch =
+    values['main-branch'] ??
+    (await git(['rev-parse', '--abbrev-ref', 'HEAD'], { cwd })).stdout.trim();
+  const commonDir = await findCommonDir(cwd);
+  const db = openDb(commonDir);
+  setMeta(db, 'test_command', testCommand);
+  setMeta(db, 'main_branch', mainBranch);
+  db.close();
+  return {
+    code: 0,
+    data: { common_dir: commonDir, main_branch: mainBranch, test_command: testCommand },
+    human: `acorde initialized (main: ${mainBranch} · tests: ${testCommand})\n\nPaste this into AGENTS.md / CLAUDE.md:\n\n${SNIPPET}`,
+  };
+}
