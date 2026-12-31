@@ -4,7 +4,6 @@ import { makeRepo, writeAndCommit, acorde } from './helpers/fixtures.ts';
 
 test(
   'caso B: contrato roto sin conflicto de líneas → land bloqueado con código 3',
-  { todo: true },
   async () => {
     const repo = await makeRepo(); // brings src/contract.ts: price(n: number): number
     try {

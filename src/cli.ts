@@ -1,6 +1,7 @@
 import { UsageError } from './errors.ts';
 import { runInit } from './commands/init.ts';
 import { runStart } from './commands/start.ts';
+import { runLand } from './commands/land.ts';
 import { requireInit, type Result } from './commands/types.ts';
 
 type Command = (argv: string[], cwd: string) => Promise<Result>;
@@ -16,7 +17,7 @@ const commands: Record<string, Command> = {
   start: runStart,
   status: notImplemented,
   check: notImplemented,
-  land: notImplemented,
+  land: runLand,
 };
 
 async function main(): Promise<void> {

@@ -1,0 +1,122 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { makeRepo, acorde, writeAndCommit } from './helpers/fixtures.ts';
+import { findCommonDir } from '../src/repo.ts';
+import { openDb } from '../src/db.ts';
+import { git, GitError } from '../src/git.ts';
+
+async function startTask(repoDir: string, intent: string, extra: string[] = []) {
+  const r = await acorde(['start', intent, '--json', ...extra], { cwd: repoDir });
+  assert.equal(r.code, 0, r.stderr);
+  return JSON.parse(r.stdout) as { task_id: string; worktree_path: string; branch: string };
+}
+
+test('land merges no-ff, runs tests, advances main and records a note', async () => {
+  const repo = await makeRepo();
+  try {
+    await acorde(['init', '--test-command', 'true'], { cwd: repo.dir });
+    const t = await startTask(repo.dir, 'agregar helper');
+    await writeAndCommit(t.worktree_path, 'src/helper.ts', 'export const h = 1;\n', 'feat: helper');
+    const oldMain = (await repo.git(['rev-parse', 'main'])).trim();
+
+    const r = await acorde(['land', '--json'], { cwd: t.worktree_path });
+    assert.equal(r.code, 0, r.stdout + r.stderr);
+    const out = JSON.parse(r.stdout);
+    assert.equal(out.old_main, oldMain);
+
+    const newMain = (await repo.git(['rev-parse', 'main'])).trim();
+    assert.equal(newMain, out.new_main);
+    const parents = (await repo.git(['rev-list', '--parents', '-1', 'main'])).trim().split(' ');
+    assert.equal(parents.length, 3); // merge commit with 2 parents
+    const note = await repo.git(['notes', '--ref', 'refs/notes/acorde', 'show', newMain]);
+    assert.match(note, /agregar helper/);
+
+    const db = openDb(await findCommonDir(repo.dir));
+    const task = db.prepare('SELECT status FROM tasks WHERE id = ?').get(t.task_id) as {
+      status: string;
+    };
+    assert.equal(task.status, 'landed');
+    const q = db.prepare('SELECT status FROM land_queue WHERE task_id = ?').get(t.task_id) as {
+      status: string;
+    };
+    assert.equal(q.status, 'done');
+    db.close();
+  } finally {
+    await repo.cleanup();
+  }
+});
+
+test('land with failing tests leaves main intact, reports tail and releases the lock', async () => {
+  const repo = await makeRepo();
+  try {
+    await acorde(['init', '--test-command', 'echo boom-de-tests && exit 1'], { cwd: repo.dir });
+    const t = await startTask(repo.dir, 'romper tests');
+    await writeAndCommit(t.worktree_path, 'src/helper.ts', 'export const h = 1;\n', 'feat: helper');
+    const mainBefore = (await repo.git(['rev-parse', 'main'])).trim();
+
+    const r = await acorde(['land', '--json'], { cwd: t.worktree_path });
+    assert.equal(r.code, 4);
+    const out = JSON.parse(r.stdout);
+    assert.equal(out.ok, false);
+    assert.match(String(out.test_output_tail), /boom-de-tests/);
+    assert.equal((await repo.git(['rev-parse', 'main'])).trim(), mainBefore);
+
+    const db = openDb(await findCommonDir(repo.dir));
+    const lock = db.prepare('SELECT holder_pid FROM land_lock WHERE id = 1').get() as {
+      holder_pid: number | null;
+    };
+    assert.equal(lock.holder_pid, null);
+    db.close();
+  } finally {
+    await repo.cleanup();
+  }
+});
+
+test('land with a real line conflict fails with code 1, main intact, no temp worktrees', async () => {
+  const repo = await makeRepo();
+  try {
+    await acorde(['init', '--test-command', 'true'], { cwd: repo.dir });
+    const t1 = await startTask(repo.dir, 'cambiar tasa a 30');
+    const t2 = await startTask(repo.dir, 'cambiar tasa a 40');
+    await writeAndCommit(
+      t1.worktree_path,
+      'src/contract.ts',
+      'export function price(n: number): number {\n  return n * 1.3;\n}\n',
+      'feat: 30',
+    );
+    await writeAndCommit(
+      t2.worktree_path,
+      'src/contract.ts',
+      'export function price(n: number): number {\n  return n * 1.4;\n}\n',
+      'feat: 40',
+    );
+    assert.equal((await acorde(['land', '--json'], { cwd: t1.worktree_path })).code, 0);
+
+    const mainBefore = (await repo.git(['rev-parse', 'main'])).trim();
+    const r = await acorde(['land', '--json'], { cwd: t2.worktree_path });
+    assert.equal(r.code, 1);
+    const out = JSON.parse(r.stdout);
+    assert.equal(out.reason, 'merge_conflict');
+    assert.equal((await repo.git(['rev-parse', 'main'])).trim(), mainBefore);
+    assert.ok(!(await repo.git(['worktree', 'list'])).includes('acorde-land-'));
+  } finally {
+    await repo.cleanup();
+  }
+});
+
+test('update-ref CAS fails when the expected old value is stale', async () => {
+  const repo = await makeRepo();
+  try {
+    const head = (await repo.git(['rev-parse', 'HEAD'])).trim();
+    await writeAndCommit(repo.dir, 'src/x.ts', 'export const x = 1;\n', 'feat: x');
+    const newHead = (await repo.git(['rev-parse', 'HEAD'])).trim();
+    // expected old value = head, but main already moved to newHead → CAS must fail
+    await assert.rejects(
+      git(['update-ref', 'refs/heads/main', head, head], { cwd: repo.dir }),
+      (e: unknown) => e instanceof GitError,
+    );
+    assert.equal((await repo.git(['rev-parse', 'main'])).trim(), newHead);
+  } finally {
+    await repo.cleanup();
+  }
+});
