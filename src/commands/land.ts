@@ -71,6 +71,15 @@ export async function runLand(argv: string[], cwd: string): Promise<Result> {
           symbol: a.symbol,
         });
         if (signatureNow !== a.signature_at_start) {
+          // the assumption is satisfied again if the task already integrated the
+          // new contract (its own HEAD sees the same signature main has now)
+          const atTaskHead = await captureSignature({
+            repoDir: cwd,
+            commit: task.branch,
+            file: a.file,
+            symbol: a.symbol,
+          });
+          if (atTaskHead === signatureNow) continue;
           broken.push({
             file: a.file,
             symbol: a.symbol,
@@ -115,6 +124,19 @@ export async function runLand(argv: string[], cwd: string): Promise<Result> {
         throw err;
       }
       const merge = (await git(['rev-parse', 'HEAD'], { cwd: tmpWt })).stdout.trim();
+      if (merge === expected) {
+        // the branch adds no commits over main ("Already up to date"): nothing to
+        // integrate — never CAS, and never touch the previous land's audit note
+        const result = { outcome: 'nothing_to_land', old_main: expected, new_main: expected };
+        ctx.db
+          .prepare("UPDATE land_queue SET status = 'done', finished_at = ?, result = ? WHERE id = ?")
+          .run(Date.now(), JSON.stringify(result), queueId);
+        return {
+          code: CODES.OK,
+          data: { task_id: task.id, reason: 'nothing_to_land', old_main: expected, new_main: expected },
+          human: `nothing to land: ${task.branch} adds no commits over ${ctx.mainBranch}`,
+        };
+      }
 
       const tests = await runTests(ctx.testCommand, tmpWt);
       if (!tests.ok) {
@@ -145,7 +167,7 @@ export async function runLand(argv: string[], cwd: string): Promise<Result> {
         assumes: assumes.map((a) => ({ ...a, signature_at_land: a.signature_at_start })),
         tests: { command: ctx.testCommand, ok: true, output_tail: tests.tail },
       });
-      await git(['notes', '--ref', 'refs/notes/acorde', 'add', '-f', '-m', note, merge], { cwd });
+      await git(['notes', '--ref', 'refs/notes/acorde', 'add', '-m', note, merge], { cwd });
 
       const result = { outcome: 'landed', old_main: expected, new_main: merge };
       ctx.db

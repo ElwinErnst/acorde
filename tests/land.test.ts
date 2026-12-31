@@ -120,3 +120,27 @@ test('update-ref CAS fails when the expected old value is stale', async () => {
     await repo.cleanup();
   }
 });
+
+test('land with nothing to merge reports nothing_to_land and never rewrites notes', async () => {
+  const repo = await makeRepo();
+  try {
+    await acorde(['init', '--test-command', 'true'], { cwd: repo.dir });
+    const t1 = await startTask(repo.dir, 'con contenido');
+    await writeAndCommit(t1.worktree_path, 'src/a.ts', 'export const a = 1;\n', 'feat: a');
+    assert.equal((await acorde(['land', '--json'], { cwd: t1.worktree_path })).code, 0);
+    const mainHead = (await repo.git(['rev-parse', 'main'])).trim();
+    const noteBefore = await repo.git(['notes', '--ref', 'refs/notes/acorde', 'show', mainHead]);
+    assert.match(noteBefore, /con contenido/);
+
+    const t2 = await startTask(repo.dir, 'vacia'); // zero commits
+    const r = await acorde(['land', '--json'], { cwd: t2.worktree_path });
+    assert.equal(r.code, 0, r.stdout + r.stderr);
+    const out = JSON.parse(r.stdout);
+    assert.equal(out.reason, 'nothing_to_land');
+    assert.equal((await repo.git(['rev-parse', 'main'])).trim(), mainHead);
+    const noteAfter = await repo.git(['notes', '--ref', 'refs/notes/acorde', 'show', mainHead]);
+    assert.equal(noteAfter, noteBefore); // audit trail preserved
+  } finally {
+    await repo.cleanup();
+  }
+});

@@ -57,9 +57,15 @@ export async function runStart(argv: string[], cwd: string): Promise<Result> {
         throw new UsageError(`invalid --assumes "${spec}" — expected <file>#<symbol>`);
       }
       const signature = await captureSignature({ repoDir: cwd, commit: baseCommit, file, symbol });
-      if (signature === null) {
+      if (!signature) {
+        // null = not exported there; '' = a kind we cannot sign (e.g. enum) — accepting
+        // either would make the code-3 hard gate vacuously pass later
         throw new UsageError(
-          `assumed symbol not found: ${symbol} is not an export of ${file} at ${ctx.mainBranch} (${baseCommit.slice(0, 7)})`,
+          `cannot assume ${file}#${symbol}: ${
+            signature === null
+              ? `not an export of ${file} at ${ctx.mainBranch} (${baseCommit.slice(0, 7)})`
+              : 'unsupported symbol kind for signature capture (v1 supports function, const, type, interface, class)'
+          }`,
         );
       }
       assumes.push({ file, symbol, signature });

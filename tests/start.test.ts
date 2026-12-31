@@ -128,3 +128,21 @@ test('newTaskId regenerates until the id is free', () => {
   assert.equal(id, seen[2]);
   assert.match(id, /^misma-intencion-repetida-[0-9a-f]{4}$/);
 });
+
+test('start rejects an assumed symbol whose kind yields no signature (enum)', async () => {
+  const repo = await makeRepo();
+  try {
+    await writeAndCommit(repo.dir, 'src/modes.ts', 'export enum Mode { A = 1, B = 2 }\n', 'feat: modes');
+    await acorde(['init', '--test-command', 'true'], { cwd: repo.dir });
+    const r = await acorde(['start', 'usar modo', '--assumes', 'src/modes.ts#Mode'], {
+      cwd: repo.dir,
+    });
+    assert.equal(r.code, 1);
+    assert.match(r.stderr, /Mode/);
+    const db = openDb(await findCommonDir(repo.dir));
+    assert.equal((db.prepare('SELECT COUNT(*) AS n FROM tasks').get() as { n: number }).n, 0);
+    db.close();
+  } finally {
+    await repo.cleanup();
+  }
+});
