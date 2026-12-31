@@ -1,0 +1,101 @@
+import { parseArgs } from 'node:util';
+import { randomBytes } from 'node:crypto';
+import { dirname, resolve } from 'node:path';
+import { git } from '../git.ts';
+import { captureSignature } from '../symbols.ts';
+import { UsageError } from '../errors.ts';
+import { requireInit, parseFlags, type Result } from './types.ts';
+
+export function newTaskId(intent: string): string {
+  const slug = intent
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .split('-')
+    .slice(0, 4)
+    .join('-')
+    .slice(0, 24)
+    .replace(/-+$/, '');
+  return `${slug || 'task'}-${randomBytes(2).toString('hex')}`;
+}
+
+export async function runStart(argv: string[], cwd: string): Promise<Result> {
+  const { values, positionals } = parseFlags(() =>
+    parseArgs({
+      args: argv,
+      options: {
+        touches: { type: 'string', multiple: true },
+        assumes: { type: 'string', multiple: true },
+        path: { type: 'string' },
+      },
+      allowPositionals: true,
+    }),
+  );
+  const intent = positionals[0];
+  if (!intent) {
+    throw new UsageError(
+      'missing intent — usage: acorde start "<intent>" [--touches <glob>]... [--assumes <file#symbol>]...',
+    );
+  }
+  const ctx = await requireInit(cwd);
+  try {
+    const baseCommit = (await git(['rev-parse', ctx.mainBranch], { cwd })).stdout.trim();
+
+    // validate every assumed contract BEFORE creating branch or worktree
+    const assumes: Array<{ file: string; symbol: string; signature: string }> = [];
+    for (const spec of values.assumes ?? []) {
+      const [file, symbol] = spec.split('#');
+      if (!file || !symbol) {
+        throw new UsageError(`invalid --assumes "${spec}" — expected <file>#<symbol>`);
+      }
+      const signature = await captureSignature({ repoDir: cwd, commit: baseCommit, file, symbol });
+      if (signature === null) {
+        throw new UsageError(
+          `assumed symbol not found: ${symbol} is not an export of ${file} at ${ctx.mainBranch} (${baseCommit.slice(0, 7)})`,
+        );
+      }
+      assumes.push({ file, symbol, signature });
+    }
+
+    const taskId = newTaskId(intent);
+    const branch = `acorde/${taskId}`;
+    const mainRoot = dirname(ctx.commonDir);
+    const worktreePath = values.path ?? resolve(mainRoot, '..', 'acorde-worktrees', taskId);
+
+    await git(['branch', branch, baseCommit], { cwd });
+    await git(['worktree', 'add', worktreePath, branch], { cwd });
+
+    const now = Date.now();
+    ctx.db
+      .prepare(
+        'INSERT INTO tasks (id, intent, branch, worktree_path, base_commit, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+      )
+      .run(taskId, intent, branch, worktreePath, baseCommit, 'active', now, now);
+    const insTouch = ctx.db.prepare('INSERT INTO touches (task_id, glob) VALUES (?, ?)');
+    for (const glob of values.touches ?? []) insTouch.run(taskId, glob);
+    const insAssume = ctx.db.prepare(
+      'INSERT INTO assumes (task_id, file, symbol, signature_at_start) VALUES (?, ?, ?, ?)',
+    );
+    for (const a of assumes) insAssume.run(taskId, a.file, a.symbol, a.signature);
+
+    const warnings: unknown[] = [];
+    const data = {
+      task_id: taskId,
+      branch,
+      worktree_path: worktreePath,
+      base_commit: baseCommit,
+      warnings,
+    };
+    const human = [
+      `task ${taskId} started`,
+      `  branch:   ${branch}`,
+      `  worktree: ${worktreePath}`,
+      `  base:     ${baseCommit.slice(0, 7)} (${ctx.mainBranch})`,
+    ].join('\n');
+    return { code: 0, data, human };
+  } finally {
+    ctx.db.close();
+  }
+}
