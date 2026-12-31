@@ -6,7 +6,8 @@ import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const execFileP = promisify(execFile);
-const CLI = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', 'src', 'cli.ts');
+export const CLI_PATH = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', 'src', 'cli.ts');
+const CLI = CLI_PATH;
 
 export interface Repo {
   dir: string;
