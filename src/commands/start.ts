@@ -1,5 +1,6 @@
 import { parseArgs } from 'node:util';
 import { randomBytes } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { git } from '../git.ts';
 import { globsOverlap } from '../glob.ts';
@@ -7,7 +8,7 @@ import { captureSignature } from '../symbols.ts';
 import { UsageError } from '../errors.ts';
 import { requireInit, parseFlags, type Result } from './types.ts';
 
-export function newTaskId(intent: string): string {
+export function newTaskId(intent: string, isTaken: (id: string) => boolean = () => false): string {
   const slug = intent
     .toLowerCase()
     .normalize('NFD')
@@ -19,7 +20,11 @@ export function newTaskId(intent: string): string {
     .join('-')
     .slice(0, 24)
     .replace(/-+$/, '');
-  return `${slug || 'task'}-${randomBytes(2).toString('hex')}`;
+  for (let attempt = 0; attempt < 100; attempt++) {
+    const id = `${slug || 'task'}-${randomBytes(2).toString('hex')}`;
+    if (!isTaken(id)) return id;
+  }
+  throw new UsageError(`could not find a free task id for "${intent}" — clean up old acorde branches/worktrees`);
 }
 
 export async function runStart(argv: string[], cwd: string): Promise<Result> {
@@ -60,10 +65,21 @@ export async function runStart(argv: string[], cwd: string): Promise<Result> {
       assumes.push({ file, symbol, signature });
     }
 
-    const taskId = newTaskId(intent);
-    const branch = `acorde/${taskId}`;
     const mainRoot = dirname(ctx.commonDir);
-    const worktreePath = values.path ?? resolve(mainRoot, '..', 'acorde-worktrees', taskId);
+    const defaultPath = (id: string): string => resolve(mainRoot, '..', 'acorde-worktrees', id);
+    const existingBranches = new Set(
+      (
+        await git(['for-each-ref', '--format=%(refname:short)', 'refs/heads/acorde/'], { cwd })
+      ).stdout
+        .split('\n')
+        .filter(Boolean),
+    );
+    const taskId = newTaskId(
+      intent,
+      (id) => existingBranches.has(`acorde/${id}`) || existsSync(defaultPath(id)),
+    );
+    const branch = `acorde/${taskId}`;
+    const worktreePath = values.path ?? defaultPath(taskId);
 
     await git(['branch', branch, baseCommit], { cwd });
     await git(['worktree', 'add', worktreePath, branch], { cwd });

@@ -6,7 +6,7 @@ import { openDb } from '../src/db.ts';
 
 async function startTask(repoDir: string, intent: string) {
   const r = await acorde(['start', intent, '--json'], { cwd: repoDir });
-  assert.equal(r.code, 0, r.stderr);
+  assert.equal(r.code, 0, r.stdout + r.stderr);
   return JSON.parse(r.stdout) as { task_id: string; worktree_path: string };
 }
 
@@ -63,6 +63,31 @@ test('land --no-wait returns code 6 immediately when the lock is held', async ()
     const out = JSON.parse(r.stdout);
     assert.equal(out.reason, 'busy');
     assert.equal(out.holder_task, 'otra-tarea');
+  } finally {
+    await repo.cleanup();
+  }
+});
+
+test('a land that finds the lock busy must not touch acorde-land worktrees', async () => {
+  const repo = await makeRepo();
+  try {
+    await acorde(['init', '--test-command', 'true'], { cwd: repo.dir });
+    const t = await startTask(repo.dir, 'espectadora');
+    await writeAndCommit(t.worktree_path, 'src/x.ts', 'export const x = 1;\n', 'feat: x');
+
+    // a live holder (this process) is mid-land with its temp worktree registered
+    const live = `${repo.dir}-acorde-land-live`;
+    await repo.git(['worktree', 'add', '--detach', live, 'main']);
+    const db = openDb(await findCommonDir(repo.dir));
+    db.prepare(
+      'UPDATE land_lock SET holder_pid = ?, holder_task = ?, acquired_at = ?, heartbeat = ? WHERE id = 1',
+    ).run(process.pid, 'landeando', Date.now(), Date.now());
+    db.close();
+
+    const r = await acorde(['land', '--no-wait', '--json'], { cwd: t.worktree_path });
+    assert.equal(r.code, 6);
+    // the holder's temp worktree survived: only the lock owner may clean
+    assert.ok((await repo.git(['worktree', 'list'])).includes('acorde-land-live'));
   } finally {
     await repo.cleanup();
   }

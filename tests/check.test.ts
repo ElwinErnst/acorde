@@ -4,7 +4,7 @@ import { makeRepo, acorde, writeAndCommit, gitIn } from './helpers/fixtures.ts';
 
 async function startTask(repoDir: string, intent: string, extra: string[] = []) {
   const r = await acorde(['start', intent, '--json', ...extra], { cwd: repoDir });
-  assert.equal(r.code, 0, r.stderr);
+  assert.equal(r.code, 0, r.stdout + r.stderr);
   return JSON.parse(r.stdout) as { task_id: string; worktree_path: string; branch: string };
 }
 

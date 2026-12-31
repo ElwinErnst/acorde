@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { makeRepo, acorde, writeAndCommit, gitIn } from './helpers/fixtures.ts';
+import { newTaskId } from '../src/commands/start.ts';
 import { findCommonDir } from '../src/repo.ts';
 import { openDb } from '../src/db.ts';
 
@@ -115,4 +116,15 @@ test('start without intent fails with usage error', async () => {
   } finally {
     await repo.cleanup();
   }
+});
+
+test('newTaskId regenerates until the id is free', () => {
+  const seen: string[] = [];
+  const id = newTaskId('misma intencion repetida', (cand: string) => {
+    seen.push(cand);
+    return seen.length <= 2; // first two candidates are "taken"
+  });
+  assert.equal(seen.length, 3);
+  assert.equal(id, seen[2]);
+  assert.match(id, /^misma-intencion-repetida-[0-9a-f]{4}$/);
 });

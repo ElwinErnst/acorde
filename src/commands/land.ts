@@ -32,8 +32,6 @@ export async function runLand(argv: string[], cwd: string): Promise<Result> {
       throw new UsageError(`no active acorde task for branch ${branch} — run land inside a task worktree`);
     }
 
-    await cleanupOrphanLandWorktrees(cwd);
-
     const got = await acquire(ctx.db, task.id, { wait: !values['no-wait'] });
     if (got === 'busy') {
       const holder = holderTask(ctx.db);
@@ -43,6 +41,10 @@ export async function runLand(argv: string[], cwd: string): Promise<Result> {
         human: `land busy: task ${holder ?? '?'} holds the lock (retry without --no-wait to queue up)`,
       };
     }
+
+    // only the lock holder may clean crashed lands' leftovers: a waiter doing
+    // this earlier would delete the ACTIVE holder's temp worktree
+    await cleanupOrphanLandWorktrees(cwd);
 
     const now = Date.now();
     const queueId = ctx.db

@@ -33,7 +33,22 @@ export async function makeRepo(): Promise<Repo> {
   );
   await git(['add', '.']);
   await git(['commit', '-m', 'init']);
-  return { dir, git, cleanup: () => rm(dir, { recursive: true, force: true }) };
+  const cleanup = async (): Promise<void> => {
+    // remove this repo's worktrees too (they live outside dir) so test runs
+    // never accumulate leftovers in the shared tmp acorde-worktrees dir
+    try {
+      const list = (await git(['worktree', 'list', '--porcelain'])).split('\n');
+      const paths = list
+        .filter((l) => l.startsWith('worktree '))
+        .map((l) => l.slice('worktree '.length))
+        .filter((p) => p !== dir);
+      for (const p of paths) await rm(p, { recursive: true, force: true });
+    } catch {
+      /* repo may already be unusable; still remove dir */
+    }
+    await rm(dir, { recursive: true, force: true });
+  };
+  return { dir, git, cleanup };
 }
 
 export async function writeAndCommit(
