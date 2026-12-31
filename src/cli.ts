@@ -3,20 +3,15 @@ import { runInit } from './commands/init.ts';
 import { runStart } from './commands/start.ts';
 import { runLand } from './commands/land.ts';
 import { runCheck } from './commands/check.ts';
-import { requireInit, type Result } from './commands/types.ts';
+import { runStatus } from './commands/status.ts';
+import { type Result } from './commands/types.ts';
 
 type Command = (argv: string[], cwd: string) => Promise<Result>;
-
-const notImplemented: Command = async (_argv, cwd) => {
-  const ctx = await requireInit(cwd);
-  ctx.db.close();
-  throw new UsageError('not implemented yet');
-};
 
 const commands: Record<string, Command> = {
   init: runInit,
   start: runStart,
-  status: notImplemented,
+  status: runStatus,
   check: runCheck,
   land: runLand,
 };
