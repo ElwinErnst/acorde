@@ -6,6 +6,7 @@ import { git } from '../git.ts';
 import { globsOverlap } from '../glob.ts';
 import { captureSignature } from '../symbols.ts';
 import { UsageError } from '../errors.ts';
+import { publishTask } from './registry.ts';
 import { requireInit, parseFlags, type Result } from './types.ts';
 
 export function newTaskId(intent: string, isTaken: (id: string) => boolean = () => false): string {
@@ -138,12 +139,39 @@ export async function runStart(argv: string[], cwd: string): Promise<Result> {
         }
       }
     }
+    // v0.3 registry (opt-in via init --remote): advertise the task over the wire.
+    // A publish failure never fails start — the task is already fully created
+    // locally; the next `acorde sync` republishes own task refs.
+    let registryPublished: boolean | undefined;
+    if (ctx.remote !== undefined) {
+      try {
+        await publishTask({
+          cwd,
+          remote: ctx.remote,
+          task: {
+            id: taskId,
+            intent,
+            branch,
+            status: 'active',
+            base_commit: baseCommit,
+            agent_id: values.agent ?? null,
+            parent_task_id: parentTaskId,
+            updated_at: now,
+          },
+        });
+        registryPublished = true;
+      } catch {
+        registryPublished = false;
+      }
+    }
+
     const data = {
       task_id: taskId,
       branch,
       worktree_path: worktreePath,
       base_commit: baseCommit,
       warnings,
+      ...(registryPublished !== undefined ? { registry_published: registryPublished } : {}),
     };
     const human = [
       `task ${taskId} started`,
@@ -154,6 +182,11 @@ export async function runStart(argv: string[], cwd: string): Promise<Result> {
         (w) =>
           `  warning: scope overlaps task ${w.other_task} ("${w.other_intent}"): ${w.globs[0]} ↔ ${w.globs[1]}`,
       ),
+      ...(registryPublished === false
+        ? [
+            `  warning: could not publish refs/acorde/tasks/${taskId} to remote "${ctx.remote}" — acorde sync will retry`,
+          ]
+        : []),
     ].join('\n');
     return { code: 0, data, human };
   } finally {
