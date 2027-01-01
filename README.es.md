@@ -70,6 +70,8 @@ npm link        # o invocá node src/cli.ts directamente
 acorde init --test-command "npm test"        # config en .git/acorde/acorde.db
 # opcional — coordinación entre máquinas a través de tu remote existente:
 acorde init --test-command "npm test" --remote origin
+# opcional — captura de contratos para lenguajes más allá de TS/JS:
+acorde init --test-command "pytest" --capture-cmd 'tu-extractor-de-firmas'
 acorde start "agregar descuentos" --touches 'src/precios/**' --assumes 'src/api.ts#cotizar' \
              --agent claude-1 --parent-task <id>   # identidad/linaje opcionales
 # → crea rama acorde/<id> + worktree; el agente trabaja ahí
@@ -131,6 +133,23 @@ git existente — sigue sin haber servidor:
 - Sin `--remote`, nada cambia: el Acorde de una sola máquina queda exactamente
   igual, byte por byte.
 
+## Contratos más allá de TypeScript (opt-in)
+
+El gate de contratos es pluggable. Las firmas salen del primer capturador que
+maneja el archivo:
+
+1. **TS/JS nativo** — basado en el type-checker, como siempre.
+2. **`--capture-cmd`** — tu propio comando, para cualquier lenguaje: Acorde le pasa
+   por stdin el contenido del archivo en el commit relevante (env: `ACORDE_FILE`,
+   `ACORDE_SYMBOL`, `ACORDE_COMMIT`); el stdout recortado es la firma, vacío o exit
+   distinto de cero significa "no encontrado". Tu comando, tu modelo de confianza —
+   igual que `test_command`.
+3. **Plugin de Python** — firmas best-effort de `def`/`class`/asignaciones vía
+   tree-sitter; dependencia opcional, inactivo si no está instalada.
+
+El gate duro (`--assumes` → código 3) funciona a través de cualquier capturador;
+las *advertencias* de auto-detección siguen siendo solo TS por ahora.
+
 ## Por qué una capa sobre git — no un fork, no una plataforma
 
 Git es excelente como base de datos direccionada por contenido, con refs atómicas y un
@@ -148,7 +167,9 @@ fork de git. El punto de coordinación es tu remote de git existente.
 
 - **Conflictos semánticos sin firma de por medio**: cambios de comportamiento interno
   que no alteran la firma del símbolo, efectos en runtime, datos.
-- **Otros lenguajes**: el análisis de símbolos es solo TS/JS en v1.
+- **Los lenguajes no-TS son best-effort**: las firmas de `--capture-cmd` son lo que
+  tu comando imprima; el plugin de Python compara encabezados textuales, no tipos.
+  Las advertencias de auto-detección de exports cambiados siguen siendo solo TS/JS.
 - **Lo que tus tests no cubren**: `land` corre el `test_command` que le diste; sin un
   test que ejercite la integración, no hay garantía.
 - **Contratos no declarados**: sin `--assumes` no hay bloqueo duro; la auto-detección
@@ -181,9 +202,13 @@ prometa lo contrario.
 
 ## Roadmap
 
-- **v0.4 — contratos más allá de TypeScript.** Una costura pluggable `ContractCapture`,
-  un escape hatch `--capture-cmd` para que cualquier lenguaje funcione desde el día
-  uno, y captura con tree-sitter para el primer lenguaje no-TS.
+- **Auto-detección más rica.** Un grafo de referencias para que las advertencias de
+  "cambiaste algo que otro usa" lleguen más allá de los supuestos declarados y de
+  los archivos TS/JS.
+- **Rebase asistido.** Cuando un contrato se rompe (código 3), proponer el camino de
+  rebase/actualización en vez de solo reportarlo.
+- **Integraciones con harnesses de agentes.** Recetas de primera clase para los
+  harnesses que la gente realmente usa.
 
 ## Colaborá
 

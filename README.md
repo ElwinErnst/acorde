@@ -70,6 +70,8 @@ npm link        # or invoke node src/cli.ts directly
 acorde init --test-command "npm test"        # config in .git/acorde/acorde.db
 # optional — cross-machine coordination through your existing remote:
 acorde init --test-command "npm test" --remote origin
+# optional — contract capture for languages beyond TS/JS:
+acorde init --test-command "pytest" --capture-cmd 'your-signature-extractor'
 acorde start "add discounts" --touches 'src/pricing/**' --assumes 'src/api.ts#quote' \
              --agent claude-1 --parent-task <id>   # identity/lineage are optional
 # → creates branch acorde/<id> + worktree; the agent works there
@@ -129,6 +131,23 @@ existing git remote — still no server:
 - Without `--remote`, nothing changes: single-machine Acorde stays exactly as it
   was, byte for byte.
 
+## Contracts beyond TypeScript (opt-in)
+
+The contract gate is pluggable. Signatures come from the first capturer that
+handles the file:
+
+1. **Built-in TS/JS** — type-checker based, as always.
+2. **`--capture-cmd`** — your own command, for any language: Acorde pipes the file
+   content at the relevant commit to its stdin (env: `ACORDE_FILE`,
+   `ACORDE_SYMBOL`, `ACORDE_COMMIT`); trimmed stdout is the signature, empty or
+   non-zero exit means "not found". Your command, your trust model — same as
+   `test_command`.
+3. **Python plugin** — best-effort `def`/`class`/assignment signatures via
+   tree-sitter; optional dependency, inactive when not installed.
+
+The hard gate (`--assumes` → exit 3) works through every capturer; auto-detection
+*warnings* remain TS-only for now.
+
 ## Why a layer over git — not a fork, not a platform
 
 Git is excellent as a content-addressed database with atomic refs and a distributed
@@ -145,7 +164,9 @@ git. The coordination point is your existing git remote.
 
 - **Semantic conflicts with no signature involved**: internal behavior changes,
   runtime effects, data.
-- **Other languages**: symbol analysis is TS/JS only in v1.
+- **Non-TS languages are best-effort**: `--capture-cmd` signatures are whatever your
+  command prints; the Python plugin compares textual headers, not types.
+  Auto-detection warnings of changed exports remain TS/JS-only.
 - **Whatever your tests don't cover**: `land` runs the `test_command` you gave it;
   without a test exercising the integration, there is no guarantee.
 - **Undeclared contracts**: without `--assumes` there is no hard block; auto-detection
@@ -176,9 +197,12 @@ promise to eliminate semantic conflicts. Distrust any tool that promises otherwi
 
 ## Roadmap
 
-- **v0.4 — contracts beyond TypeScript.** A pluggable `ContractCapture` seam, a
-  `--capture-cmd` escape hatch so any language works day one, and tree-sitter capture
-  for the first non-TS language.
+- **Richer auto-detection.** A reference graph so "you changed something someone
+  else uses" warnings reach beyond declared assumptions and TS/JS files.
+- **Assisted rebase.** When a contract breaks (exit 3), propose the rebase/update
+  path instead of only reporting it.
+- **Agent-harness integrations.** First-class recipes for the harnesses people
+  actually run.
 
 ## Contributing
 
