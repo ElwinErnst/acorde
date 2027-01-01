@@ -16,6 +16,8 @@ export interface Ctx {
   commonDir: string;
   mainBranch: string;
   testCommand: string;
+  /** remote configured via `init --remote <name>`; absent (not null) when unset */
+  remote?: string;
 }
 
 export async function requireInit(cwd: string): Promise<Ctx> {
@@ -30,7 +32,8 @@ export async function requireInit(cwd: string): Promise<Ctx> {
     db.close();
     throw new UsageError('acorde is not initialized here — run `acorde init` first');
   }
-  return { db, commonDir, mainBranch, testCommand };
+  const remote = getMeta(db, 'remote');
+  return { db, commonDir, mainBranch, testCommand, ...(remote !== undefined ? { remote } : {}) };
 }
 
 // util.parseArgs throws TypeError on unknown/malformed flags; surface as usage errors.

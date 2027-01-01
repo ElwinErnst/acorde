@@ -1,5 +1,5 @@
 import { parseArgs } from 'node:util';
-import { git } from '../git.ts';
+import { git, GitError } from '../git.ts';
 import { findCommonDir } from '../repo.ts';
 import { openDb, setMeta } from '../db.ts';
 import { UsageError } from '../errors.ts';
@@ -25,12 +25,24 @@ export async function runInit(argv: string[], cwd: string): Promise<Result> {
       options: {
         'test-command': { type: 'string' },
         'main-branch': { type: 'string' },
+        remote: { type: 'string' },
       },
       allowPositionals: false,
     }),
   );
   const testCommand = values['test-command'];
   if (!testCommand) throw new UsageError('missing required --test-command <cmd>');
+  const remote = values.remote;
+  if (remote !== undefined) {
+    try {
+      await git(['remote', 'get-url', remote], { cwd });
+    } catch (err) {
+      if (err instanceof GitError) {
+        throw new UsageError(`unknown remote "${remote}" — add it with \`git remote add\` first`);
+      }
+      throw err;
+    }
+  }
   const mainBranch =
     values['main-branch'] ??
     (await git(['rev-parse', '--abbrev-ref', 'HEAD'], { cwd })).stdout.trim();
@@ -38,10 +50,16 @@ export async function runInit(argv: string[], cwd: string): Promise<Result> {
   const db = openDb(commonDir);
   setMeta(db, 'test_command', testCommand);
   setMeta(db, 'main_branch', mainBranch);
+  if (remote !== undefined) setMeta(db, 'remote', remote);
   db.close();
   return {
     code: 0,
-    data: { common_dir: commonDir, main_branch: mainBranch, test_command: testCommand },
-    human: `acorde initialized (main: ${mainBranch} · tests: ${testCommand})\n\nPaste this into AGENTS.md / CLAUDE.md:\n\n${SNIPPET}`,
+    data: {
+      common_dir: commonDir,
+      main_branch: mainBranch,
+      test_command: testCommand,
+      ...(remote !== undefined ? { remote } : {}),
+    },
+    human: `acorde initialized (main: ${mainBranch} · tests: ${testCommand}${remote !== undefined ? ` · remote: ${remote}` : ''})\n\nPaste this into AGENTS.md / CLAUDE.md:\n\n${SNIPPET}`,
   };
 }

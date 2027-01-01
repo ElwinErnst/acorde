@@ -68,6 +68,8 @@ npm link        # or invoke node src/cli.ts directly
 ```bash
 # in your repo:
 acorde init --test-command "npm test"        # config in .git/acorde/acorde.db
+# optional — cross-machine coordination through your existing remote:
+acorde init --test-command "npm test" --remote origin
 acorde start "add discounts" --touches 'src/pricing/**' --assumes 'src/api.ts#quote' \
              --agent claude-1 --parent-task <id>   # identity/lineage are optional
 # → creates branch acorde/<id> + worktree; the agent works there
@@ -108,6 +110,25 @@ fetches those notes through your existing remote: another developer — or anoth
 machine running its own agents — sees not just what landed, but why, under which
 assumptions, and which agent did it.
 
+## Coordination over the wire (opt-in)
+
+With `init --remote <name>`, the coordination layer itself travels through your
+existing git remote — still no server:
+
+- **Cross-machine land lock.** The land lease lives at `refs/acorde/land-lock`,
+  acquired and released by server-side compare-and-swap (`--force-with-lease`).
+  Two developers — or two machines running their own agents — serialize their
+  lands through the remote itself. A crashed or slept machine's lease expires
+  (TTL, default 60s) and is taken over; the holder re-verifies ownership right
+  before the commit point, so a woken zombie can never land. With a remote, the
+  **remote main is the commit point**: the merge is CAS-pushed there first, local
+  main follows.
+- **Task registry.** Every task is mirrored to `refs/acorde/tasks/<id>` (intent,
+  scope, status, agent lineage, host). `acorde status` shows what every other
+  machine is working on; `acorde sync` keeps registry and audit notes flowing.
+- Without `--remote`, nothing changes: single-machine Acorde stays exactly as it
+  was, byte for byte.
+
 ## Why a layer over git — not a fork, not a platform
 
 Git is excellent as a content-addressed database with atomic refs and a distributed
@@ -132,6 +153,11 @@ git. The coordination point is your existing git remote.
 - **Heavily inferred cross-file signatures**: analysis starts from the symbol's file;
   unannotated return types depending on other files may not be captured precisely.
   Overloaded functions: best effort.
+- **Cross-machine mode trusts loosely synced clocks**: lease expiry compares wall
+  clocks across machines (keep NTP on); the pre-commit-point re-verify is the
+  backstop. Task registry refs are single-writer by convention, and cross-machine
+  contract *warnings* are not implemented yet — the hard contract gate still runs
+  on every land.
 
 Acorde **reduces** the class of "merges clean but breaks main" failures; it does not
 promise to eliminate semantic conflicts. Distrust any tool that promises otherwise.
@@ -150,10 +176,6 @@ promise to eliminate semantic conflicts. Distrust any tool that promises otherwi
 
 ## Roadmap
 
-- **v0.3 — coordination over the wire.** Task registry mirrored to `refs/acorde/tasks/*`
-  on your remote; the land lock becomes a lease ref acquired by server-side
-  compare-and-swap (`--force-with-lease` semantics). Agents on *different machines*
-  coordinate through the remote itself — still no server.
 - **v0.4 — contracts beyond TypeScript.** A pluggable `ContractCapture` seam, a
   `--capture-cmd` escape hatch so any language works day one, and tree-sitter capture
   for the first non-TS language.

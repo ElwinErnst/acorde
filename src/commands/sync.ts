@@ -2,7 +2,8 @@ import { parseArgs } from 'node:util';
 import { git, GitError } from '../git.ts';
 import { CODES } from '../codes.ts';
 import { UsageError } from '../errors.ts';
-import { requireInit, parseFlags, type Result } from './types.ts';
+import { publishTask, TASKS_REF_GLOB, type TaskRecord } from './registry.ts';
+import { requireInit, parseFlags, type Ctx, type Result } from './types.ts';
 
 const NOTES_REF = 'refs/notes/acorde';
 
@@ -66,6 +67,31 @@ async function pushNotes(
   }
 }
 
+// v0.3 task registry (opt-in via init --remote): mirror refs/acorde/tasks/*
+// from the remote (forced refspec — each ref is single-writer, so the remote
+// view wins), then force-push our OWN active/landed task refs. Counts are
+// additive data fields; without the opt-in this never runs and sync output is
+// byte-identical to v0.2.
+async function syncTaskRefs(
+  cwd: string,
+  remote: string,
+  ctx: Ctx,
+): Promise<{ task_refs_fetched: number; task_refs_pushed: number }> {
+  const remoteRefs = (await git(['ls-remote', remote, TASKS_REF_GLOB], { cwd })).stdout
+    .split('\n')
+    .filter(Boolean);
+  if (remoteRefs.length > 0) {
+    await git(['fetch', remote, `+${TASKS_REF_GLOB}:${TASKS_REF_GLOB}`], { cwd });
+  }
+  const own = ctx.db
+    .prepare(
+      "SELECT id, intent, branch, status, base_commit, agent_id, parent_task_id, updated_at FROM tasks WHERE status IN ('active', 'landed') ORDER BY id",
+    )
+    .all() as unknown as TaskRecord[];
+  for (const task of own) await publishTask({ cwd, remote, task });
+  return { task_refs_fetched: remoteRefs.length, task_refs_pushed: own.length };
+}
+
 export async function runSync(argv: string[], cwd: string): Promise<Result> {
   const { values } = parseFlags(() =>
     parseArgs({ args: argv, options: { remote: { type: 'string' } }, allowPositionals: false }),
@@ -81,6 +107,9 @@ export async function runSync(argv: string[], cwd: string): Promise<Result> {
       }
       throw err;
     }
+
+    // registry refs converge first (opt-in; independent of the notes flow below)
+    const registry = ctx.remote !== undefined ? await syncTaskRefs(cwd, remote, ctx) : undefined;
 
     // fetch first so a stale local view converges before we try to publish
     let fetched = await fetchNotes(cwd, remote);
@@ -98,7 +127,15 @@ export async function runSync(argv: string[], cwd: string): Promise<Result> {
       if (!push.ok) {
         return {
           code: CODES.BUSY,
-          data: { reason: 'push_rejected', remote, fetched, merged, pushed: false, detail: push.detail },
+          data: {
+            reason: 'push_rejected',
+            remote,
+            fetched,
+            merged,
+            pushed: false,
+            detail: push.detail,
+            ...(registry ?? {}),
+          },
           human: `sync busy: ${remote} rejected the ${NOTES_REF} push twice — another machine is syncing; retry acorde sync`,
         };
       }
@@ -109,10 +146,13 @@ export async function runSync(argv: string[], cwd: string): Promise<Result> {
       fetched ? 'fetched remote notes' : 'remote has no notes yet',
       merged ? 'merged into local notes' : 'local notes unchanged',
       pushed ? 'pushed local notes' : 'nothing to push',
+      ...(registry !== undefined
+        ? [`task refs: ${registry.task_refs_pushed} pushed, ${registry.task_refs_fetched} fetched`]
+        : []),
     ].join(' · ');
     return {
       code: CODES.OK,
-      data: { remote, fetched, merged, pushed },
+      data: { remote, fetched, merged, pushed, ...(registry ?? {}) },
       human: `sync with ${remote}: ${did}`,
     };
   } finally {
