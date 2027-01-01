@@ -19,5 +19,21 @@
   },
   "dependencies": {
     "typescript": "^5"
+  },
+  "devDependencies": {
+    "tree-sitter-python": "^0.25.0",
+    "web-tree-sitter": "^0.27.3"
+  },
+  "peerDependencies": {
+    "tree-sitter-python": "^0.25.0",
+    "web-tree-sitter": "^0.27.0"
+  },
+  "peerDependenciesMeta": {
+    "tree-sitter-python": {
+      "optional": true
+    },
+    "web-tree-sitter": {
+      "optional": true
+    }
   }
 }
