@@ -39,11 +39,16 @@ Every command accepts `--json`. With it, exactly one JSON object is printed to s
 
 ## 3. Commands
 
-### `acorde init --test-command <cmd> [--main-branch <name>]`
+### `acorde init --test-command <cmd> [--main-branch <name>] [--remote <name>]`
 
 ```json
 { "common_dir": "<path>", "main_branch": "<name>", "test_command": "<cmd>" }
 ```
+
+`--remote <name>` (validated against `git remote get-url`) opts in to cross-machine
+coordination (see §5); the data then additionally carries `"remote": "<name>"`.
+Without it, every command behaves exactly as before — single-machine, no remote
+traffic.
 
 ### `acorde start "<intent>" [--touches <glob>]... [--assumes <file#symbol>]... [--agent <id>] [--parent-task <taskId>] [--path <dir>]`
 
@@ -117,11 +122,17 @@ Failures — `data.reason` discriminates:
 
 | code | `reason` | extra fields |
 |------|----------|--------------|
-| 6 | `busy` | `holder_task` (id or null) |
+| 6 | `busy` | `holder_task` (id or null); with a remote lease, additive holder info from the lease payload |
 | 3 | `broken_contract` | `broken_contracts: [{ file, symbol, signature_at_start, signature_now }]` (`signature_now` null = symbol gone) |
 | 1 | `merge_conflict` | `detail` (git stderr) |
 | 4 | `tests_failed` | `test_output_tail` (last 50 lines) |
 | 5 | `main_moved` | `expected_main` (sha) |
+| 5 | `main_behind` | `local_main`, `remote_main` — local main is not at the remote's main; pull/rebase and retry (remote mode only) |
+| 5 | `lease_lost` | the cross-machine lease was lost mid-land; main untouched, retry (remote mode only) |
+
+With a remote configured, success data additionally carries
+`registry_published: <boolean>` (the landed task's registry ref mirror; a failed
+mirror is a warning, never a failed land).
 
 ### `acorde sync [--remote <name>]`
 
@@ -151,6 +162,18 @@ Still rejected after the retry (code 6):
 
 An uninitialized repo or an unknown remote name is a usage error (code 1).
 
+With cross-machine coordination enabled (§5), `sync` additionally pushes the
+machine's own task refs and mirror-fetches `refs/acorde/tasks/*`; the data gains
+additive `task_refs_pushed` / `task_refs_fetched` counts.
+
+### `acorde status` (remote mode additions)
+
+With a remote configured, `status` fetches `refs/acorde/tasks/*` and the data gains
+an additive `remote_tasks` array — tasks known to the registry but not present in
+the local database, each carrying the task.json payload fields (§5). An unreachable
+remote degrades gracefully: local output intact, additive `remote_error` string,
+exit 0.
+
 ## 4. The context record (git notes)
 
 Every landed merge commit carries a JSON note on **`refs/notes/acorde`**:
@@ -177,7 +200,30 @@ Acorde-Parent-Task: <taskId>
 Trailers make lineage survive even where notes are not fetched. Subagent lineage is a
 chain: a task whose `parent_task_id` points at another task, transitively.
 
-## 5. Compatibility policy
+## 5. Cross-machine coordination refs (remote mode)
+
+Opt-in via `init --remote <name>`. The coordination point is the git remote itself —
+no server, no accounts. Two ref families, both carrying their payload as a JSON
+commit message on the **empty tree** (read with `git log -1 --format=%B <sha>`):
+
+- **`refs/acorde/land-lock`** — the cross-machine land lease:
+  `{ "holder_task", "host", "acquired_at", "expires_at" }` (epoch ms; TTL default
+  60000, meta key `lease_ttl_ms`). Acquire/renew/release are server-side CAS pushes
+  (`--force-with-lease`); takeover is allowed only on an expired lease, and the
+  holder re-verifies ownership immediately before the commit point. With a remote,
+  the **remote main is the commit point**: the merge is CAS-pushed there first and
+  local main follows.
+- **`refs/acorde/tasks/<task_id>`** — the task registry: task.json
+  `{ "task_id", "intent", "branch", "status", "base_commit", "agent_id"?,
+  "parent_task_id"?, "updated_at", "host" }` (optional keys absent, not null).
+  Single-writer: only the machine that owns a task pushes its ref.
+
+Known limits (honest): lease expiry compares wall clocks across machines — keep
+them loosely synced (NTP); a paused holder is protected by the pre-commit-point
+re-verify. Plain `git clone` does not fetch these refs — `acorde sync`/`status`
+add the explicit refspecs. Cross-machine contract warnings are not implemented yet.
+
+## 6. Compatibility policy
 
 - Field meanings, exit-code meanings, the note schema, and trailer keys are frozen
   under `protocol_version: 1`.

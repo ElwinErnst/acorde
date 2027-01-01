@@ -68,6 +68,8 @@ npm link        # o invocá node src/cli.ts directamente
 ```bash
 # en tu repo:
 acorde init --test-command "npm test"        # config en .git/acorde/acorde.db
+# opcional — coordinación entre máquinas a través de tu remote existente:
+acorde init --test-command "npm test" --remote origin
 acorde start "agregar descuentos" --touches 'src/precios/**' --assumes 'src/api.ts#cotizar' \
              --agent claude-1 --parent-task <id>   # identidad/linaje opcionales
 # → crea rama acorde/<id> + worktree; el agente trabaja ahí
@@ -109,6 +111,26 @@ estampados como trailers `Acorde-Agent:` / `Acorde-Parent-Task:` en el commit).
 — u otra máquina corriendo sus propios agentes — ve no solo qué landeó, sino por qué,
 bajo qué supuestos y qué agente lo hizo.
 
+## Coordinación por el cable (opt-in)
+
+Con `init --remote <nombre>`, la capa de coordinación misma viaja por tu remote de
+git existente — sigue sin haber servidor:
+
+- **Lock de land entre máquinas.** El lease vive en `refs/acorde/land-lock`, se
+  adquiere y libera con compare-and-swap del lado del servidor
+  (`--force-with-lease`). Dos desarrolladores — o dos máquinas corriendo sus
+  propios agentes — serializan sus lands a través del remote mismo. El lease de
+  una máquina muerta o dormida expira (TTL, 60s por defecto) y se toma; el holder
+  re-verifica su propiedad justo antes del punto de commit, así un zombie que
+  despierta nunca puede landear. Con remote, el **main remoto es el punto de
+  commit**: el merge se pushea ahí primero con CAS y el main local lo sigue.
+- **Registro de tareas.** Cada tarea se espeja en `refs/acorde/tasks/<id>`
+  (intención, alcance, estado, linaje de agente, host). `acorde status` muestra en
+  qué está trabajando cada otra máquina; `acorde sync` mantiene fluyendo registro
+  y notas de auditoría.
+- Sin `--remote`, nada cambia: el Acorde de una sola máquina queda exactamente
+  igual, byte por byte.
+
 ## Por qué una capa sobre git — no un fork, no una plataforma
 
 Git es excelente como base de datos direccionada por contenido, con refs atómicas y un
@@ -134,6 +156,12 @@ fork de git. El punto de coordinación es tu remote de git existente.
 - **Firmas muy inferidas entre archivos**: el análisis arranca del archivo del símbolo;
   retornos sin anotar que dependen de tipos de otros archivos pueden no capturarse con
   precisión. Funciones sobrecargadas: mejor esfuerzo.
+- **El modo entre máquinas confía en relojes razonablemente sincronizados**: la
+  expiración del lease compara relojes de pared entre máquinas (mantené NTP); la
+  re-verificación previa al punto de commit es el respaldo. Las refs del registro
+  son de escritor único por convención, y las *advertencias* de contratos entre
+  máquinas todavía no están implementadas — el gate duro de contratos sigue
+  corriendo en cada land.
 
 Acorde **reduce** la clase de fallos "mergea limpio pero rompe main"; no promete
 eliminar todos los conflictos semánticos. Desconfiá de cualquier herramienta que
@@ -153,11 +181,6 @@ prometa lo contrario.
 
 ## Roadmap
 
-- **v0.3 — coordinación por el cable.** Registro de tareas espejado en
-  `refs/acorde/tasks/*` de tu remote; el lock de land pasa a ser una lease ref
-  adquirida por compare-and-swap del lado del servidor (semántica de
-  `--force-with-lease`). Agentes en *máquinas distintas* se coordinan a través del
-  remote mismo — sigue sin haber servidor.
 - **v0.4 — contratos más allá de TypeScript.** Una costura pluggable `ContractCapture`,
   un escape hatch `--capture-cmd` para que cualquier lenguaje funcione desde el día
   uno, y captura con tree-sitter para el primer lenguaje no-TS.
