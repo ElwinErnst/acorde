@@ -2,37 +2,32 @@ import ts from 'typescript';
 import { mkdtemp, rm, mkdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
-import { git, GitError } from './git.ts';
+import { git, GitError } from '../git.ts';
+import type { CaptureOpts, ChangedOpts, ContractCapture } from './types.ts';
 
-export interface CaptureOpts {
-  repoDir: string;
-  commit: string;
-  file: string;
-  symbol: string;
-}
+const TS_FILE = /\.(ts|tsx|mts|cts|js|jsx|mjs|cjs)$/;
 
-export async function captureSignature(opts: CaptureOpts): Promise<string | null> {
-  const sigs = await exportSignatures(opts.repoDir, opts.commit, opts.file);
-  return sigs?.get(opts.symbol) ?? null;
-}
+export const typescriptCapture: Required<ContractCapture> = {
+  handles: (file) => TS_FILE.test(file),
 
-export async function changedExportedSymbols(opts: {
-  repoDir: string;
-  commitA: string;
-  commitB: string;
-  file: string;
-}): Promise<string[]> {
-  const a = (await exportSignatures(opts.repoDir, opts.commitA, opts.file)) ?? new Map();
-  const b = (await exportSignatures(opts.repoDir, opts.commitB, opts.file)) ?? new Map();
-  const changed = new Set<string>();
-  for (const [name, sig] of a) {
-    if (b.get(name) !== sig) changed.add(name);
-  }
-  for (const name of b.keys()) {
-    if (!a.has(name)) changed.add(name);
-  }
-  return [...changed];
-}
+  async captureSignature(opts: CaptureOpts): Promise<string | null> {
+    const sigs = await exportSignatures(opts.repoDir, opts.commit, opts.file);
+    return sigs?.get(opts.symbol) ?? null;
+  },
+
+  async changedExportedSymbols(opts: ChangedOpts): Promise<string[]> {
+    const a = (await exportSignatures(opts.repoDir, opts.commitA, opts.file)) ?? new Map();
+    const b = (await exportSignatures(opts.repoDir, opts.commitB, opts.file)) ?? new Map();
+    const changed = new Set<string>();
+    for (const [name, sig] of a) {
+      if (b.get(name) !== sig) changed.add(name);
+    }
+    for (const name of b.keys()) {
+      if (!a.has(name)) changed.add(name);
+    }
+    return [...changed];
+  },
+};
 
 // Signatures of every exported symbol of <file> as it was at <commit>.
 // The Program is rooted at that single file: contracts inferred across files

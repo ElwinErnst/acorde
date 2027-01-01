@@ -18,6 +18,8 @@ export interface Ctx {
   testCommand: string;
   /** remote configured via `init --remote <name>`; absent (not null) when unset */
   remote?: string;
+  /** contract capture command via `init --capture-cmd <cmd>`; absent when unset */
+  captureCmd?: string;
 }
 
 export async function requireInit(cwd: string): Promise<Ctx> {
@@ -33,7 +35,15 @@ export async function requireInit(cwd: string): Promise<Ctx> {
     throw new UsageError('acorde is not initialized here — run `acorde init` first');
   }
   const remote = getMeta(db, 'remote');
-  return { db, commonDir, mainBranch, testCommand, ...(remote !== undefined ? { remote } : {}) };
+  const captureCmd = getMeta(db, 'capture_cmd');
+  return {
+    db,
+    commonDir,
+    mainBranch,
+    testCommand,
+    ...(remote !== undefined ? { remote } : {}),
+    ...(captureCmd !== undefined ? { captureCmd } : {}),
+  };
 }
 
 // util.parseArgs throws TypeError on unknown/malformed flags; surface as usage errors.

@@ -4,7 +4,7 @@ import { existsSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { git } from '../git.ts';
 import { globsOverlap } from '../glob.ts';
-import { captureSignature } from '../symbols.ts';
+import { captureSignature } from '../capture/index.ts';
 import { UsageError } from '../errors.ts';
 import { publishTask } from './registry.ts';
 import { requireInit, parseFlags, type Result } from './types.ts';
@@ -68,7 +68,13 @@ export async function runStart(argv: string[], cwd: string): Promise<Result> {
       if (!file || !symbol) {
         throw new UsageError(`invalid --assumes "${spec}" — expected <file>#<symbol>`);
       }
-      const signature = await captureSignature({ repoDir: cwd, commit: baseCommit, file, symbol });
+      const signature = await captureSignature({
+        repoDir: cwd,
+        commit: baseCommit,
+        file,
+        symbol,
+        captureCmd: ctx.captureCmd,
+      });
       if (!signature) {
         // null = not exported there; '' = a kind we cannot sign (e.g. enum) — accepting
         // either would make the code-3 hard gate vacuously pass later

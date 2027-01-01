@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { git, GitError } from '../git.ts';
-import { captureSignature } from '../symbols.ts';
+import { captureSignature } from '../capture/index.ts';
 import { CODES } from '../codes.ts';
 import { UsageError } from '../errors.ts';
 import { getMeta } from '../db.ts';
@@ -152,6 +152,7 @@ export async function runLand(argv: string[], cwd: string): Promise<Result> {
           commit: expected,
           file: a.file,
           symbol: a.symbol,
+          captureCmd: ctx.captureCmd,
         });
         if (signatureNow !== a.signature_at_start) {
           // the assumption is satisfied again if the task already integrated the
@@ -161,6 +162,7 @@ export async function runLand(argv: string[], cwd: string): Promise<Result> {
             commit: task.branch,
             file: a.file,
             symbol: a.symbol,
+            captureCmd: ctx.captureCmd,
           });
           if (atTaskHead === signatureNow) continue;
           broken.push({
@@ -391,7 +393,8 @@ function fail(
   return result;
 }
 
-// test_command is the user's own shell command: the single place shell=true is allowed
+// test_command is the user's own shell command — same trust model as
+// capture_cmd in capture/cmd.ts (the only places shell=true is allowed)
 function runTests(command: string, cwd: string): Promise<{ ok: boolean; tail: string }> {
   return new Promise((res) => {
     const child = spawn(command, { shell: true, cwd, stdio: ['ignore', 'pipe', 'pipe'] });
