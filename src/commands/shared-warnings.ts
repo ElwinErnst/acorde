@@ -2,7 +2,8 @@ import type { DatabaseSync } from 'node:sqlite';
 import { git } from '../git.ts';
 import { matchGlob } from '../glob.ts';
 import { changedFiles } from '../diff.ts';
-import { captureSignature, changedExportedSymbols } from '../symbols.ts';
+import { captureSignature, changedExportedSymbols } from '../capture/index.ts';
+import { getMeta } from '../db.ts';
 
 const CODE_FILE = /\.(ts|tsx|mts|cts|js|jsx|mjs|cjs)$/;
 
@@ -64,6 +65,7 @@ export async function analyzeTask(
   const myAssumes = db
     .prepare('SELECT file, symbol, signature_at_start FROM assumes WHERE task_id = ?')
     .all(task.id) as Array<{ file: string; symbol: string; signature_at_start: string }>;
+  const captureCmd = getMeta(db, 'capture_cmd');
 
   const overlaps: Overlap[] = [];
   for (const other of others) {
@@ -86,6 +88,7 @@ export async function analyzeTask(
         commit: other.branch,
         file: a.file,
         symbol: a.symbol,
+        captureCmd,
       });
       if (theirSig !== a.signature_at_start) {
         warnings.push({ type: 'assumed-changed', file: a.file, symbol: a.symbol, other_task: other.id });

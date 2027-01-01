@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { makeRepo, writeAndCommit } from './helpers/fixtures.ts';
-import { captureSignature, changedExportedSymbols } from '../src/symbols.ts';
+import { captureSignature, changedExportedSymbols } from '../src/capture/index.ts';
 
 const V1 = `export function price(n: number): number { return n * 1.21; }
 export interface Config { retries: number; }

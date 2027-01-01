@@ -39,7 +39,7 @@ Every command accepts `--json`. With it, exactly one JSON object is printed to s
 
 ## 3. Commands
 
-### `acorde init --test-command <cmd> [--main-branch <name>] [--remote <name>]`
+### `acorde init --test-command <cmd> [--main-branch <name>] [--remote <name>] [--capture-cmd <cmd>]`
 
 ```json
 { "common_dir": "<path>", "main_branch": "<name>", "test_command": "<cmd>" }
@@ -49,6 +49,28 @@ Every command accepts `--json`. With it, exactly one JSON object is printed to s
 coordination (see §5); the data then additionally carries `"remote": "<name>"`.
 Without it, every command behaves exactly as before — single-machine, no remote
 traffic.
+
+`--capture-cmd <cmd>` stores the contract-capture escape hatch (see "Contract
+capture" above); the data then additionally carries `"capture_cmd": "<cmd>"`.
+
+### Contract capture (which languages `--assumes` understands)
+
+Signatures are captured by the first capturer that handles the file:
+
+1. **Built-in TypeScript/JavaScript** (`.ts .tsx .mts .cts .js .jsx .mjs .cjs`) —
+   type-checker based, one-level structural expansion.
+2. **`--capture-cmd`** (set at `init`) — the user's own command, for any other
+   language. The command is user-owned and runs with shell (same trust model as
+   `test_command`). Acorde pipes the file content *at the relevant commit* to its
+   stdin and sets `ACORDE_FILE`, `ACORDE_SYMBOL`, `ACORDE_COMMIT`; trimmed stdout is
+   the signature; empty stdout or a non-zero exit means "symbol not found". It is
+   never consulted for files the built-in capturer handles.
+3. **Python plugin** (optional tree-sitter dependency) — best-effort textual
+   signatures of top-level `def`/`class`/assignments; inactive when the dependency
+   is not installed.
+
+Auto-detection warnings (`changed exported symbols`) remain TypeScript-only; the
+hard contract gate (`--assumes` → exit 3) works through every capturer.
 
 ### `acorde start "<intent>" [--touches <glob>]... [--assumes <file#symbol>]... [--agent <id>] [--parent-task <taskId>] [--path <dir>]`
 

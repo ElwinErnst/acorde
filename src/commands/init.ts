@@ -26,12 +26,14 @@ export async function runInit(argv: string[], cwd: string): Promise<Result> {
         'test-command': { type: 'string' },
         'main-branch': { type: 'string' },
         remote: { type: 'string' },
+        'capture-cmd': { type: 'string' },
       },
       allowPositionals: false,
     }),
   );
   const testCommand = values['test-command'];
   if (!testCommand) throw new UsageError('missing required --test-command <cmd>');
+  const captureCmd = values['capture-cmd'];
   const remote = values.remote;
   if (remote !== undefined) {
     try {
@@ -51,6 +53,7 @@ export async function runInit(argv: string[], cwd: string): Promise<Result> {
   setMeta(db, 'test_command', testCommand);
   setMeta(db, 'main_branch', mainBranch);
   if (remote !== undefined) setMeta(db, 'remote', remote);
+  if (captureCmd !== undefined) setMeta(db, 'capture_cmd', captureCmd);
   db.close();
   return {
     code: 0,
@@ -59,7 +62,8 @@ export async function runInit(argv: string[], cwd: string): Promise<Result> {
       main_branch: mainBranch,
       test_command: testCommand,
       ...(remote !== undefined ? { remote } : {}),
+      ...(captureCmd !== undefined ? { capture_cmd: captureCmd } : {}),
     },
-    human: `acorde initialized (main: ${mainBranch} · tests: ${testCommand}${remote !== undefined ? ` · remote: ${remote}` : ''})\n\nPaste this into AGENTS.md / CLAUDE.md:\n\n${SNIPPET}`,
+    human: `acorde initialized (main: ${mainBranch} · tests: ${testCommand}${remote !== undefined ? ` · remote: ${remote}` : ''}${captureCmd !== undefined ? ` · capture-cmd: ${captureCmd}` : ''})\n\nPaste this into AGENTS.md / CLAUDE.md:\n\n${SNIPPET}`,
   };
 }
