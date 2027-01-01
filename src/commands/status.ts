@@ -1,5 +1,64 @@
-import { requireInit, type Result } from './types.ts';
+import { requireInit, type Ctx, type Result } from './types.ts';
+import { git, GitError } from '../git.ts';
+import { readRefPayload } from '../remote.ts';
 import { activeTasks, analyzeTask, taskChangedFiles, touchesOf } from './shared-warnings.ts';
+
+// task.json payload fields reported verbatim (optional keys absent, not null)
+const REMOTE_TASK_FIELDS = [
+  'task_id',
+  'intent',
+  'branch',
+  'status',
+  'base_commit',
+  'agent_id',
+  'parent_task_id',
+  'updated_at',
+  'host',
+] as const;
+
+interface RemoteView {
+  remote_tasks: Record<string, unknown>[];
+  remote_error?: string;
+}
+
+/**
+ * Fetch the task registry (refs/acorde/tasks/*) from the configured remote and
+ * return the tasks this machine does NOT have in its local DB. An unreachable
+ * remote degrades to local-only status: remote_error is set, nothing throws.
+ */
+async function fetchRemoteTasks(ctx: Ctx & { remote: string }, cwd: string): Promise<RemoteView> {
+  try {
+    await git(['fetch', ctx.remote, '+refs/acorde/tasks/*:refs/acorde/tasks/*'], { cwd });
+  } catch (err) {
+    if (err instanceof GitError) {
+      return { remote_tasks: [], remote_error: err.stderr.trim() || err.message };
+    }
+    throw err;
+  }
+  const { stdout } = await git(['for-each-ref', '--format=%(objectname)', 'refs/acorde/tasks/'], {
+    cwd,
+  });
+  const shas = stdout.split('\n').filter((l) => l !== '');
+  const known = new Set(
+    (ctx.db.prepare('SELECT id FROM tasks').all() as { id: string }[]).map((r) => r.id),
+  );
+  const remote_tasks: Record<string, unknown>[] = [];
+  for (const sha of shas) {
+    let payload: Record<string, unknown>;
+    try {
+      payload = await readRefPayload({ cwd, sha });
+    } catch {
+      continue; // a malformed registry ref never breaks status
+    }
+    if (typeof payload.task_id !== 'string' || known.has(payload.task_id)) continue;
+    const task: Record<string, unknown> = {};
+    for (const field of REMOTE_TASK_FIELDS) {
+      if (payload[field] !== undefined) task[field] = payload[field];
+    }
+    remote_tasks.push(task);
+  }
+  return { remote_tasks };
+}
 
 export async function runStatus(_argv: string[], cwd: string): Promise<Result> {
   const ctx = await requireInit(cwd);
@@ -42,6 +101,13 @@ export async function runStatus(_argv: string[], cwd: string): Promise<Result> {
       });
     }
 
+    // additive cross-machine view; without a configured remote the output
+    // stays byte-identical to the local-only shape (pinned by tests)
+    const remote =
+      ctx.remote !== undefined
+        ? await fetchRemoteTasks(ctx as Ctx & { remote: string }, cwd)
+        : undefined;
+
     const lines =
       tasks.length === 0
         ? ['no active tasks']
@@ -59,7 +125,24 @@ export async function runStatus(_argv: string[], cwd: string): Promise<Result> {
                   : `  risk: changed ${r.file}#${r.symbol}, used by ${r.other_task}`,
             ),
           ]);
-    return { code: 0, data: { tasks }, human: lines.join('\n') };
+    if (remote !== undefined) {
+      if (remote.remote_error !== undefined) {
+        lines.push(`remote ${ctx.remote}: unavailable — showing local tasks only`);
+      }
+      if (remote.remote_tasks.length > 0) {
+        lines.push(
+          `remote tasks (${ctx.remote}):`,
+          ...remote.remote_tasks.map(
+            (t) => `  ${t.task_id} — ${t.intent} — ${t.status} — ${t.host}`,
+          ),
+        );
+      }
+    }
+    return {
+      code: 0,
+      data: { tasks, ...(remote !== undefined ? remote : {}) },
+      human: lines.join('\n'),
+    };
   } finally {
     ctx.db.close();
   }
