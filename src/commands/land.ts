@@ -8,8 +8,32 @@ import { git, GitError } from '../git.ts';
 import { captureSignature } from '../symbols.ts';
 import { CODES } from '../codes.ts';
 import { UsageError } from '../errors.ts';
+import { getMeta } from '../db.ts';
+import {
+  fetchRef,
+  leaseAcquire,
+  leaseRenew,
+  leaseVerify,
+  leaseRelease,
+  publishRef,
+  type LeaseAcquireResult,
+} from '../remote.ts';
 import { requireInit, parseFlags, type Result } from './types.ts';
-import { acquire, beat, release, holderTask, BEAT_MS } from './land/queue.ts';
+import { publishTask } from './registry.ts';
+import { acquire, beat, release, holderTask, BEAT_MS, POLL_MS } from './land/queue.ts';
+
+const DEFAULT_LEASE_TTL_MS = 60_000;
+
+// mutable cross-machine lease state shared between the heartbeat and the land
+// flow: `sha` is ours on the remote, `lost` is latched by a failed renew,
+// `frozen` stops renewals before the commit-point verify so a concurrent renew
+// can never move the sha out from under it
+interface LeaseState {
+  sha: string | null;
+  lost: boolean;
+  frozen: boolean;
+  renewing: Promise<void> | null;
+}
 
 interface TaskRow {
   id: string;
@@ -54,10 +78,67 @@ export async function runLand(argv: string[], cwd: string): Promise<Result> {
         "INSERT INTO land_queue (task_id, status, enqueued_at, started_at) VALUES (?, 'running', ?, ?)",
       )
       .run(task.id, now, now).lastInsertRowid;
-    const heartbeat = setInterval(() => beat(ctx.db), BEAT_MS);
+    const ttlMsRaw = Number(getMeta(ctx.db, 'lease_ttl_ms'));
+    const ttlMs = Number.isFinite(ttlMsRaw) && ttlMsRaw > 0 ? ttlMsRaw : DEFAULT_LEASE_TTL_MS;
+    const lease: LeaseState = { sha: null, lost: false, frozen: false, renewing: null };
+    const remote = ctx.remote;
+    const heartbeat = setInterval(() => {
+      beat(ctx.db);
+      if (remote && lease.sha && !lease.lost && !lease.frozen && !lease.renewing) {
+        lease.renewing = leaseRenew({ cwd, remote, ownSha: lease.sha, ttlMs, holderTask: task.id })
+          .then((r) => {
+            if (r === 'lost') lease.lost = true;
+            else lease.sha = r;
+          })
+          .catch(() => {
+            // transient network error: the next beat retries; the commit-point
+            // verify is the gate that actually protects main
+          })
+          .finally(() => {
+            lease.renewing = null;
+          });
+      }
+    }, BEAT_MS);
     let tmpBase: string | null = null;
     try {
+      // cross-machine lease AFTER the local lock (local sqlite serializes the
+      // same machine cheaply; the remote lease serializes machines)
+      if (remote) {
+        const got = await acquireLease(cwd, remote, ttlMs, task.id, !values['no-wait']);
+        if (got.status === 'busy') {
+          const h = got.holder;
+          return fail(ctx.db, queueId, {
+            code: CODES.BUSY,
+            data: {
+              reason: 'busy',
+              ...(h !== undefined
+                ? { holder_task: h.holder_task, holder_host: h.host, lease_expires_at: h.expires_at }
+                : {}),
+            },
+            human: `land busy: remote lease held by task ${h?.holder_task ?? '?'} on ${h?.host ?? '?'} (retry without --no-wait to queue up)`,
+          });
+        }
+        lease.sha = got.sha;
+      }
+
       const expected = (await git(['rev-parse', ctx.mainBranch], { cwd })).stdout.trim();
+
+      // main_behind gate: with a remote, landing onto a stale local main would
+      // only be rejected at the final CAS push — fail fast and tell the agent
+      // to pull/rebase first. remoteMain is also the CAS expectation for the
+      // commit-point push below: null means the remote ref must not exist yet
+      // (first land), so the push creates it instead of expecting local main.
+      let remoteMain: string | null = null;
+      if (remote) {
+        remoteMain = await fetchRef({ cwd, remote, ref: `refs/heads/${ctx.mainBranch}` });
+        if (remoteMain !== null && remoteMain !== expected) {
+          return fail(ctx.db, queueId, {
+            code: CODES.MAIN_MOVED,
+            data: { reason: 'main_behind', local_main: expected, remote_main: remoteMain },
+            human: `land blocked: local ${ctx.mainBranch} is not at the remote's ${ctx.mainBranch} — pull/rebase first (git pull ${remote} ${ctx.mainBranch}) and retry`,
+          });
+        }
+      }
 
       // contract gate: what this task assumed vs. current main (its own changes
       // are not on main yet, so they never count)
@@ -155,7 +236,41 @@ export async function runLand(argv: string[], cwd: string): Promise<Result> {
         });
       }
 
-      // atomic compare-and-swap: the ONLY moment main changes
+      // with a remote, the REMOTE main is the commit point: verify we still own
+      // the lease (laptop-sleep mitigation), CAS-push the merge, and only then
+      // let the local ref follow
+      if (remote) {
+        lease.frozen = true; // no renew may move the sha between verify and push
+        if (lease.renewing) await lease.renewing;
+        const stillOurs =
+          !lease.lost &&
+          lease.sha !== null &&
+          (await leaseVerify({ cwd, remote, ownSha: lease.sha }));
+        if (!stillOurs) {
+          return fail(ctx.db, queueId, {
+            code: CODES.MAIN_MOVED,
+            data: { reason: 'lease_lost', expected_main: expected },
+            human: `land blocked: the cross-machine lease was lost while landing (${ctx.mainBranch} untouched) — retry acorde land`,
+          });
+        }
+        const pushed = await publishRef({
+          cwd,
+          remote,
+          ref: `refs/heads/${ctx.mainBranch}`,
+          sha: merge,
+          expected: remoteMain,
+        });
+        if (pushed === 'rejected') {
+          return fail(ctx.db, queueId, {
+            code: CODES.MAIN_MOVED,
+            data: { reason: 'main_moved', expected_main: expected },
+            human: `land blocked: ${ctx.mainBranch} moved while landing — retry acorde land`,
+          });
+        }
+      }
+
+      // atomic compare-and-swap: the ONLY moment local main changes (with a
+      // remote it follows the already-pushed remote main; kept as a CAS anyway)
       try {
         await git(['update-ref', `refs/heads/${ctx.mainBranch}`, merge, expected], { cwd });
       } catch (err) {
@@ -187,13 +302,45 @@ export async function runLand(argv: string[], cwd: string): Promise<Result> {
       ctx.db
         .prepare("UPDATE land_queue SET status = 'done', finished_at = ?, result = ? WHERE id = ?")
         .run(Date.now(), JSON.stringify(result), queueId);
+      // registry mirror (landed state): best effort — the land itself already
+      // committed, so a publish failure degrades to a warning, never an error
+      let registryWarning = '';
+      if (remote) {
+        try {
+          await publishTask({
+            cwd,
+            remote,
+            task: { ...task, status: 'landed', updated_at: Date.now() },
+          });
+        } catch {
+          registryWarning = `\n  warning: could not publish refs/acorde/tasks/${task.id} to ${remote} — run acorde sync later`;
+        }
+      }
       return {
         code: CODES.OK,
-        data: { task_id: task.id, old_main: expected, new_main: merge, merge_commit: merge },
-        human: `landed ${task.id}: ${ctx.mainBranch} ${expected.slice(0, 7)} → ${merge.slice(0, 7)}`,
+        data: {
+          task_id: task.id,
+          old_main: expected,
+          new_main: merge,
+          merge_commit: merge,
+          ...(remote ? { registry_published: registryWarning === '' } : {}),
+        },
+        human:
+          `landed ${task.id}: ${ctx.mainBranch} ${expected.slice(0, 7)} → ${merge.slice(0, 7)}` +
+          registryWarning,
       };
     } finally {
       clearInterval(heartbeat);
+      if (lease.renewing) await lease.renewing; // never release under an in-flight renew
+      if (remote && lease.sha) {
+        try {
+          await leaseRelease({ cwd, remote, ownSha: lease.sha });
+          // 'released' or 'lost' — both tolerated: an already-gone or taken-over
+          // lease needs (and must get) no delete from us
+        } catch {
+          // network error on release: the TTL expiry is the fallback
+        }
+      }
       if (tmpBase) {
         try {
           await git(['worktree', 'remove', '--force', join(tmpBase, 'wt')], { cwd });
@@ -211,6 +358,23 @@ export async function runLand(argv: string[], cwd: string): Promise<Result> {
     }
   } finally {
     ctx.db.close();
+  }
+}
+
+// acquire the remote lease, polling at the same cadence as the local lock
+// queue; acquisition itself (CAS create / expired takeover / busy) lives in
+// src/remote.ts
+async function acquireLease(
+  cwd: string,
+  remote: string,
+  ttlMs: number,
+  taskId: string,
+  wait: boolean,
+): Promise<LeaseAcquireResult> {
+  for (;;) {
+    const r = await leaseAcquire({ cwd, remote, ttlMs, holderTask: taskId });
+    if (r.status === 'acquired' || !wait) return r;
+    await new Promise((res) => setTimeout(res, POLL_MS));
   }
 }
 
