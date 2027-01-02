@@ -101,7 +101,8 @@ that does not reference an existing task is a usage error (code 1).
     "risks": [
       { "type": "overlap", "file": "<path>", "other_task": "<id>" },
       { "type": "assumed-changed", "file": "<path>", "symbol": "<name>", "other_task": "<id>" },
-      { "type": "i-broke-others", "file": "<path>", "symbol": "<name>", "other_task": "<id>" }
+      { "type": "i-broke-others", "file": "<path>", "symbol": "<name>", "other_task": "<id>" },
+      { "type": "reference-changed", "file": "<path>", "symbol": "<name>", "other_task": "<id>" }
     ]
 } ] }
 ```
@@ -119,7 +120,7 @@ Exit code 2 when any finding exists, 0 when clean.
   "out_of_scope": ["<path>"],
   "overlaps": [ { "file": "<path>", "other_task": "<id>" } ],
   "contract_warnings": [
-    { "type": "assumed-changed" | "i-broke-others",
+    { "type": "assumed-changed" | "i-broke-others" | "reference-changed",
       "file": "<path>", "symbol": "<name>", "other_task": "<id>" }
   ],
   "merge_simulations": [ { "other_task": "<id>", "clean": <boolean> } ]
@@ -128,6 +129,16 @@ Exit code 2 when any finding exists, 0 when clean.
 
 Contract warnings are **warnings** (auto-detection); only `land`'s re-verification of
 *declared* assumptions blocks hard with code 3.
+
+`reference-changed` (additive `type` value, per §6) fires when a symbol that this
+task's changed files *reference* — through their import/re-export declarations at the
+task's branch — was changed by another active task, with no `--assumes` involved.
+References are extracted from TS/JS files only, resolving relative specifiers
+(packages and tsconfig path aliases are ignored); a namespace import or `export *`
+matches every export of the referenced module. A pair this task declared with
+`--assumes` reports as `assumed-changed` only, never twice. `i-broke-others` also
+fires when the other task's dependency is established by such a reference rather
+than by `--assumes` or `--touches`.
 
 ### `acorde land [--no-wait]`
 

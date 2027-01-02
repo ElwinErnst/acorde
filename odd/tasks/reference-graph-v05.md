@@ -14,8 +14,8 @@ Objective: auto-detect cross-task contract breakage via actual code references (
 ## Tasks
 
 - T1 — S1 — route: inline — status: done — `src/references.ts` + `tests/references.test.ts` (RED observed, then 5/5 GREEN) — commit f0784bd
-- T2 — S2, S3, S4, S6 — route: inline — status: done — wire into `shared-warnings.ts`, human lines in `check.ts`/`status.ts`, e2e tests (RED observed on the 2 new behaviors, then 4/4 GREEN; suite 121/121; differential check vs 334aa41 on a no-reference repo: IDENTICAL) — commit pending
-- T3 — S5 — route: inline — status: pending — docs: protocol.md + README.md + README.es.md
+- T2 — S2, S3, S4, S6 — route: inline — status: done — wire into `shared-warnings.ts`, human lines in `check.ts`/`status.ts`, e2e tests (RED observed on the 2 new behaviors, then 4/4 GREEN; suite 121/121; differential check vs 334aa41 on a no-reference repo: IDENTICAL) — commit 9fab81a
+- T3 — S5 — route: inline — status: done — docs: protocol.md (additive type value + semantics), README.md + README.es.md (mechanics item 2, honest limits, roadmap) — commit pending
 
 ## Log
 
