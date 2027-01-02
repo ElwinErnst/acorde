@@ -1,5 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { makeRepo, acorde, writeAndCommit } from './helpers/fixtures.ts';
 import { findCommonDir } from '../src/repo.ts';
 import { openDb } from '../src/db.ts';
@@ -172,6 +174,35 @@ test('a non-CAS update-ref failure is code 1 with detail, never labeled main_mov
     const out = JSON.parse(r.stdout);
     assert.notEqual(out.reason, 'main_moved');
     assert.match(String(out.detail), /lock|File exists/i); // git stderr surfaced
+    assert.equal((await repo.git(['rev-parse', 'main'])).trim(), oldMain);
+  } finally {
+    await repo.cleanup();
+  }
+});
+
+test('a non-conflict merge failure is code 1 with detail, never labeled merge_conflict', async () => {
+  const repo = await makeRepo();
+  try {
+    // a failing pre-merge-commit hook makes merge fail with zero unmerged entries
+    const hooks = join(repo.dir, 'hooks');
+    await mkdir(hooks, { recursive: true });
+    await writeFile(
+      join(hooks, 'pre-merge-commit'),
+      '#!/bin/sh\necho "hook refused the merge" >&2\nexit 1\n',
+      { mode: 0o755 },
+    );
+    await acorde(['init', '--test-command', 'true'], { cwd: repo.dir });
+    await repo.git(['config', 'core.hooksPath', hooks]);
+    const t = await startTask(repo.dir, 'merge vetado');
+    await writeAndCommit(t.worktree_path, 'src/h.ts', 'export const h = 1;\n', 'feat: h');
+    const oldMain = (await repo.git(['rev-parse', 'main'])).trim();
+
+    const r = await acorde(['land', '--json'], { cwd: t.worktree_path });
+    assert.equal(r.code, 1, r.stdout + r.stderr);
+    const out = JSON.parse(r.stdout);
+    assert.notEqual(out.reason, 'merge_conflict');
+    assert.notEqual(out.reason, 'main_moved');
+    assert.match(String(out.detail), /hook refused the merge/);
     assert.equal((await repo.git(['rev-parse', 'main'])).trim(), oldMain);
   } finally {
     await repo.cleanup();

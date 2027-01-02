@@ -26,8 +26,12 @@ Each S# quotes the issue item verbatim (Spanish, from issue #1) and adds authori
 - U-D — S11 — route: delegated (parallel writer; capture surface) — status: done — RED 3 observed then 7/7 GREEN; enum/const-enum signed by members in declaration order with resolved values; parent spot check 7/7 — commit cecef5d
 - U-E — S10 (done, cd491e2) + docs (protocol.md: land --timeout, init validation, `--` positional note, all additive; README/README.es usage line) + seam check — route: inline (parent) — status: done — the start.ts supported-kinds message was already fixed by U-B (80b1dbb); seam check: full suite 149/149 + tsc --noEmit clean — final commit of the feature
 
+- U-F — S4 gap closure — route: inline (parent) — status: done — pinned the verifier's probe: a failing `pre-merge-commit` hook (via `core.hooksPath`) forces a non-conflict merge GitError → code 1 with hook stderr in `detail`, never `merge_conflict`/`main_moved`; suite 150/150 — final commit
+
 ## Log
 
 - L1 (2027-01-02): User said "Go" after the v0.5.0 release, choosing to continue with the only user-sanctioned backlog: issue #1 ("Hardening conocido: minors diferidos de la revisión inicial"). Full issue body quoted in Specs.
 - Route evidence: Writer trigger fires on (a) parallelism — four independent units with disjoint edit surfaces (land/queue vs start vs init/repo/cli vs capture), each several files and ~100+ lines with tests — and (b) the long-session context backstop. Parent owns git, docs, package.json (S10), json-contract pins, and the final seam check (full suite once).
 - Risk: U-A names item 4 (concurrency: lock, queue, CAS paths) → independent verifier at feature end for that surface. Other units: contained (S7/S9 touch CLI surface but are fixes toward documented behavior; differential checks per unit).
+- Verification (2027-01-02): independent verifier re-derived S1–S11 against baseline 1ceb14c: all PASS, zero blocking defects. Highlights: baseline mislabeled EVERY update-ref failure as main_moved (fix confirmed real via stale main.lock probe); baseline pidAlive returned dead on EPERM (stealable — fix confirmed via pid 1 probe); concurrency suites (caso-d kill -9) ran 3× with no flake; its S4d probe (failing pre-merge-commit hook) pinned as a test (U-F). Advisories (non-blocking): `--timeout -5` space-form hits parseArgs' generic "ambiguous" message (exit 1 either way); `--timeout=-5` reaches the flag's own message.
+- Close: suite 150/150, tsc --noEmit clean. RDD globally OFF by user decision — no native review run. Verifier scratch removed by the parent.
