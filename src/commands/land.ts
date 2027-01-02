@@ -46,8 +46,22 @@ interface TaskRow {
 
 export async function runLand(argv: string[], cwd: string): Promise<Result> {
   const { values } = parseFlags(() =>
-    parseArgs({ args: argv, options: { 'no-wait': { type: 'boolean' } }, allowPositionals: false }),
+    parseArgs({
+      args: argv,
+      options: { 'no-wait': { type: 'boolean' }, timeout: { type: 'string' } },
+      allowPositionals: false,
+    }),
   );
+  // --timeout bounds the whole wait (local lock + remote lease); on expiry the
+  // outcome is the same frozen busy shape --no-wait produces (code 6)
+  let deadline = Infinity;
+  if (values.timeout !== undefined) {
+    const secs = Number(values.timeout);
+    if (!Number.isFinite(secs) || secs <= 0) {
+      throw new UsageError('--timeout requires a positive number of seconds');
+    }
+    deadline = Date.now() + secs * 1000;
+  }
   const ctx = await requireInit(cwd);
   try {
     const branch = (await git(['rev-parse', '--abbrev-ref', 'HEAD'], { cwd })).stdout.trim();
@@ -58,7 +72,10 @@ export async function runLand(argv: string[], cwd: string): Promise<Result> {
       throw new UsageError(`no active acorde task for branch ${branch} — run land inside a task worktree`);
     }
 
-    const got = await acquire(ctx.db, task.id, { wait: !values['no-wait'] });
+    const got = await acquire(ctx.db, task.id, {
+      wait: !values['no-wait'],
+      deadlineMs: deadline,
+    });
     if (got === 'busy') {
       const holder = holderTask(ctx.db);
       return {
@@ -67,6 +84,18 @@ export async function runLand(argv: string[], cwd: string): Promise<Result> {
         human: `land busy: task ${holder ?? '?'} holds the lock (retry without --no-wait to queue up)`,
       };
     }
+
+    // we hold the lock, so any land_queue row still 'running' was left by a
+    // land that died before its cleanup ran (e.g. kill -9 mid-land): close it
+    // as failed so the queue never shows a phantom land running forever
+    ctx.db
+      .prepare(
+        "UPDATE land_queue SET status = 'failed', finished_at = ?, error = ? WHERE status = 'running'",
+      )
+      .run(
+        Date.now(),
+        JSON.stringify({ reason: 'crashed', detail: 'recovered by a later land: holder died mid-land' }),
+      );
 
     // only the lock holder may clean crashed lands' leftovers: a waiter doing
     // this earlier would delete the ACTIVE holder's temp worktree
@@ -104,7 +133,7 @@ export async function runLand(argv: string[], cwd: string): Promise<Result> {
       // cross-machine lease AFTER the local lock (local sqlite serializes the
       // same machine cheaply; the remote lease serializes machines)
       if (remote) {
-        const got = await acquireLease(cwd, remote, ttlMs, task.id, !values['no-wait']);
+        const got = await acquireLease(cwd, remote, ttlMs, task.id, !values['no-wait'], deadline);
         if (got.status === 'busy') {
           const h = got.holder;
           return fail(ctx.db, queueId, {
@@ -206,10 +235,21 @@ export async function runLand(argv: string[], cwd: string): Promise<Result> {
         await git(['merge', '--no-ff', '-m', mergeMessage, task.branch], { cwd: tmpWt });
       } catch (err) {
         if (err instanceof GitError) {
+          // only a real conflict (unmerged index entries in the temp worktree)
+          // may carry the frozen merge_conflict label; any other merge failure
+          // is an environment error and surfaces as-is (protocol §2-3)
+          const unmerged = (await git(['ls-files', '-u'], { cwd: tmpWt })).stdout.trim();
+          if (unmerged !== '') {
+            return fail(ctx.db, queueId, {
+              code: CODES.USAGE,
+              data: { reason: 'merge_conflict', detail: err.stderr || err.message },
+              human: `land blocked: real merge conflict with ${ctx.mainBranch} — resolve it in your worktree (merge ${ctx.mainBranch} into your branch) and retry`,
+            });
+          }
           return fail(ctx.db, queueId, {
             code: CODES.USAGE,
-            data: { reason: 'merge_conflict', detail: err.stderr || err.message },
-            human: `land blocked: real merge conflict with ${ctx.mainBranch} — resolve it in your worktree (merge ${ctx.mainBranch} into your branch) and retry`,
+            data: { error: 'git merge failed', detail: err.stderr || err.message },
+            human: `land failed: git merge failed (${ctx.mainBranch} untouched)\n${err.stderr || err.message}`,
           });
         }
         throw err;
@@ -277,10 +317,21 @@ export async function runLand(argv: string[], cwd: string): Promise<Result> {
         await git(['update-ref', `refs/heads/${ctx.mainBranch}`, merge, expected], { cwd });
       } catch (err) {
         if (err instanceof GitError) {
+          // only a CAS failure (main really moved off `expected`) may carry
+          // the frozen main_moved label; any other update-ref failure (e.g. a
+          // leftover ref lock) is an environment error and surfaces as-is
+          const mainNow = (await git(['rev-parse', ctx.mainBranch], { cwd })).stdout.trim();
+          if (mainNow !== expected) {
+            return fail(ctx.db, queueId, {
+              code: CODES.MAIN_MOVED,
+              data: { reason: 'main_moved', expected_main: expected },
+              human: `land blocked: ${ctx.mainBranch} moved while landing — retry acorde land`,
+            });
+          }
           return fail(ctx.db, queueId, {
-            code: CODES.MAIN_MOVED,
-            data: { reason: 'main_moved', expected_main: expected },
-            human: `land blocked: ${ctx.mainBranch} moved while landing — retry acorde land`,
+            code: CODES.USAGE,
+            data: { error: `git update-ref failed on ${ctx.mainBranch}`, detail: err.stderr || err.message },
+            human: `land failed: git update-ref on ${ctx.mainBranch} failed (${ctx.mainBranch} untouched)\n${err.stderr || err.message}`,
           });
         }
         throw err;
@@ -372,10 +423,12 @@ async function acquireLease(
   ttlMs: number,
   taskId: string,
   wait: boolean,
+  deadlineMs: number,
 ): Promise<LeaseAcquireResult> {
   for (;;) {
     const r = await leaseAcquire({ cwd, remote, ttlMs, holderTask: taskId });
-    if (r.status === 'acquired' || !wait) return r;
+    // deadline reached (--timeout): surface the busy result as --no-wait would
+    if (r.status === 'acquired' || !wait || Date.now() >= deadlineMs) return r;
     await new Promise((res) => setTimeout(res, POLL_MS));
   }
 }

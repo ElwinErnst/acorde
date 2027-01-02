@@ -121,6 +121,63 @@ test('update-ref CAS fails when the expected old value is stale', async () => {
   }
 });
 
+test('e2e code 5: test_command advances main mid-land → main_moved, merge not applied', async () => {
+  const repo = await makeRepo();
+  try {
+    // the test command itself moves main while land runs: the final CAS must fail
+    await acorde(
+      ['init', '--test-command', `git -C ${repo.dir} commit --allow-empty -m moved-by-tests`],
+      { cwd: repo.dir },
+    );
+    const t = await startTask(repo.dir, 'perder la carrera');
+    await writeAndCommit(t.worktree_path, 'src/m.ts', 'export const m = 1;\n', 'feat: m');
+    const oldMain = (await repo.git(['rev-parse', 'main'])).trim();
+
+    const r = await acorde(['land', '--json'], { cwd: t.worktree_path });
+    assert.equal(r.code, 5, r.stdout + r.stderr);
+    const out = JSON.parse(r.stdout);
+    assert.equal(out.reason, 'main_moved');
+    assert.equal(out.expected_main, oldMain);
+    // main is the empty commit made by the test command, never the merge
+    const mainNow = (await repo.git(['rev-parse', 'main'])).trim();
+    assert.notEqual(mainNow, oldMain);
+    const parents = (await repo.git(['rev-list', '--parents', '-1', 'main'])).trim().split(' ');
+    assert.equal(parents.length, 2); // ordinary commit, not a merge
+    // lock released so a retry can run
+    const db = openDb(await findCommonDir(repo.dir));
+    const lock = db.prepare('SELECT holder_pid FROM land_lock WHERE id = 1').get() as {
+      holder_pid: number | null;
+    };
+    assert.equal(lock.holder_pid, null);
+    db.close();
+  } finally {
+    await repo.cleanup();
+  }
+});
+
+test('a non-CAS update-ref failure is code 1 with detail, never labeled main_moved', async () => {
+  const repo = await makeRepo();
+  try {
+    // a leftover ref lock makes update-ref fail while main has NOT moved
+    await acorde(
+      ['init', '--test-command', `touch ${repo.dir}/.git/refs/heads/main.lock`],
+      { cwd: repo.dir },
+    );
+    const t = await startTask(repo.dir, 'fallo ambiental');
+    await writeAndCommit(t.worktree_path, 'src/n.ts', 'export const n = 1;\n', 'feat: n');
+    const oldMain = (await repo.git(['rev-parse', 'main'])).trim();
+
+    const r = await acorde(['land', '--json'], { cwd: t.worktree_path });
+    assert.equal(r.code, 1, r.stdout + r.stderr);
+    const out = JSON.parse(r.stdout);
+    assert.notEqual(out.reason, 'main_moved');
+    assert.match(String(out.detail), /lock|File exists/i); // git stderr surfaced
+    assert.equal((await repo.git(['rev-parse', 'main'])).trim(), oldMain);
+  } finally {
+    await repo.cleanup();
+  }
+});
+
 test('land with nothing to merge reports nothing_to_land and never rewrites notes', async () => {
   const repo = await makeRepo();
   try {

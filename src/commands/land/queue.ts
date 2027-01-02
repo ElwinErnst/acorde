@@ -4,12 +4,17 @@ export const BEAT_MS = 5_000;
 export const STALE_MS = 30_000;
 export const POLL_MS = 500;
 
-function pidAlive(pid: number): boolean {
+// `kill` is an injectable seam for tests. EPERM means the pid exists but
+// belongs to another OS user: that holder is alive and must never be stolen.
+export function pidAlive(
+  pid: number,
+  kill: (pid: number, signal: number) => void = (p, s) => process.kill(p, s),
+): boolean {
   try {
-    process.kill(pid, 0);
+    kill(pid, 0);
     return true;
-  } catch {
-    return false;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === 'EPERM';
   }
 }
 
@@ -92,11 +97,14 @@ export function holderTask(db: DatabaseSync): string | null {
 export async function acquire(
   db: DatabaseSync,
   taskId: string,
-  opts: { wait: boolean },
+  opts: { wait: boolean; deadlineMs?: number },
 ): Promise<'acquired' | 'busy'> {
   if (tryAcquire(db, taskId)) return 'acquired';
   if (!opts.wait) return 'busy';
+  const deadline = opts.deadlineMs ?? Infinity;
   for (;;) {
+    // --timeout elapsed: same busy outcome as --no-wait
+    if (Date.now() >= deadline) return 'busy';
     await new Promise((r) => setTimeout(r, POLL_MS));
     if (tryAcquire(db, taskId)) return 'acquired';
   }
