@@ -1,4 +1,6 @@
-# Acorde
+<p align="center">
+  <img src="assets/logo.png" alt="Acorde" width="480">
+</p>
 
 **El modelo de datos de Git está bien para agentes. El *modelo de interacción* de Git
 fue diseñado para personas. Acorde reemplaza el modelo de interacción, no el plumbing.**
