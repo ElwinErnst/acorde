@@ -76,13 +76,13 @@ export async function runStart(argv: string[], cwd: string): Promise<Result> {
         captureCmd: ctx.captureCmd,
       });
       if (!signature) {
-        // null = not exported there; '' = a kind we cannot sign (e.g. enum) — accepting
-        // either would make the code-3 hard gate vacuously pass later
+        // null = not exported there; '' = a kind we cannot sign (e.g. namespace) —
+        // accepting either would make the code-3 hard gate vacuously pass later
         throw new UsageError(
           `cannot assume ${file}#${symbol}: ${
             signature === null
               ? `not an export of ${file} at ${ctx.mainBranch} (${baseCommit.slice(0, 7)})`
-              : 'unsupported symbol kind for signature capture (v1 supports function, const, type, interface, class)'
+              : 'unsupported symbol kind for signature capture (v1 supports function, const, type, interface, class, enum)'
           }`,
         );
       }
@@ -103,23 +103,57 @@ export async function runStart(argv: string[], cwd: string): Promise<Result> {
       (id) => existingBranches.has(`acorde/${id}`) || existsSync(defaultPath(id)),
     );
     const branch = `acorde/${taskId}`;
-    const worktreePath = values.path ?? defaultPath(taskId);
+    // resolve a relative --path now: status/check run git inside the stored
+    // path, so a path relative to THIS cwd would look empty from any other cwd
+    const worktreePath = values.path !== undefined ? resolve(cwd, values.path) : defaultPath(taskId);
 
     await git(['branch', branch, baseCommit], { cwd });
-    await git(['worktree', 'add', worktreePath, branch], { cwd });
-
     const now = Date.now();
-    ctx.db
-      .prepare(
-        'INSERT INTO tasks (id, intent, branch, worktree_path, base_commit, status, created_at, updated_at, agent_id, parent_task_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-      )
-      .run(taskId, intent, branch, worktreePath, baseCommit, 'active', now, now, values.agent ?? null, parentTaskId);
-    const insTouch = ctx.db.prepare('INSERT INTO touches (task_id, glob) VALUES (?, ?)');
-    for (const glob of values.touches ?? []) insTouch.run(taskId, glob);
-    const insAssume = ctx.db.prepare(
-      'INSERT INTO assumes (task_id, file, symbol, signature_at_start) VALUES (?, ?, ?, ?)',
-    );
-    for (const a of assumes) insAssume.run(taskId, a.file, a.symbol, a.signature);
+    let worktreeCreated = false;
+    try {
+      await git(['worktree', 'add', worktreePath, branch], { cwd });
+      worktreeCreated = true;
+      ctx.db
+        .prepare(
+          'INSERT INTO tasks (id, intent, branch, worktree_path, base_commit, status, created_at, updated_at, agent_id, parent_task_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        )
+        .run(taskId, intent, branch, worktreePath, baseCommit, 'active', now, now, values.agent ?? null, parentTaskId);
+      const insTouch = ctx.db.prepare('INSERT INTO touches (task_id, glob) VALUES (?, ?)');
+      for (const glob of values.touches ?? []) insTouch.run(taskId, glob);
+      const insAssume = ctx.db.prepare(
+        'INSERT INTO assumes (task_id, file, symbol, signature_at_start) VALUES (?, ?, ?, ?)',
+      );
+      for (const a of assumes) insAssume.run(taskId, a.file, a.symbol, a.signature);
+    } catch (err) {
+      // never leave a half-created task behind: best-effort rollback of rows,
+      // worktree and branch (in that order), then surface the original error.
+      // The pre-existing directory that made `worktree add` fail is NOT ours
+      // to delete, so the worktree is only removed when the add succeeded.
+      for (const [table, col] of [
+        ['assumes', 'task_id'],
+        ['touches', 'task_id'],
+        ['tasks', 'id'],
+      ]) {
+        try {
+          ctx.db.prepare(`DELETE FROM ${table} WHERE ${col} = ?`).run(taskId);
+        } catch {
+          /* the DB itself may be what failed */
+        }
+      }
+      if (worktreeCreated) {
+        try {
+          await git(['worktree', 'remove', '--force', worktreePath], { cwd });
+        } catch {
+          /* best-effort */
+        }
+      }
+      try {
+        await git(['branch', '-D', branch], { cwd });
+      } catch {
+        /* best-effort */
+      }
+      throw err;
+    }
 
     // case A: warn (never block) when declared scopes cross another active task
     const warnings: Array<{
