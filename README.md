@@ -1,4 +1,6 @@
-# Acorde
+<p align="center">
+  <img src="assets/logo.png" alt="Acorde" width="480">
+</p>
 
 **Git's data model is fine for agents. Git's *interaction model* was designed for people.
 Acorde replaces the interaction model, not the plumbing.**
