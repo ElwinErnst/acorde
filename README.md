@@ -1,5 +1,8 @@
 <p align="center">
-  <img src="assets/logo.png" alt="Acorde" width="480">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.png">
+    <img src="assets/logo.png" alt="Acorde" width="480">
+  </picture>
 </p>
 
 **Git's data model is fine for agents. Git's *interaction model* was designed for people.
