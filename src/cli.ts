@@ -20,8 +20,13 @@ const commands: Record<string, Command> = {
 
 async function main(): Promise<void> {
   const [cmd, ...rest] = process.argv.slice(2);
-  const json = rest.includes('--json');
-  const argv = rest.filter((a) => a !== '--json');
+  // everything after a literal "--" is positional-only: never read as the
+  // --json flag here, passed through verbatim to the subcommand's parser
+  const sep = rest.indexOf('--');
+  const head = sep === -1 ? rest : rest.slice(0, sep);
+  const tail = sep === -1 ? [] : rest.slice(sep);
+  const json = head.includes('--json');
+  const argv = [...head.filter((a) => a !== '--json'), ...tail];
   let result: Result;
   try {
     const fn = cmd ? commands[cmd] : undefined;

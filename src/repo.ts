@@ -18,7 +18,9 @@ async function gitOrUsage(args: string[], cwd: string): Promise<{ stdout: string
   try {
     return await git(args, { cwd });
   } catch (err) {
-    if (err instanceof GitError) {
+    // only the genuine not-a-repo failure becomes the friendly usage message;
+    // any other git failure keeps its own stderr (e.g. "invalid gitfile format")
+    if (err instanceof GitError && /not a git repository/.test(err.stderr)) {
       throw new UsageError(`not a git repository: ${cwd}`);
     }
     throw err;

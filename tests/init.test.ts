@@ -70,3 +70,58 @@ test('init without --test-command fails with code 1', async () => {
     await repo.cleanup();
   }
 });
+
+test('init without --main-branch fails with code 1 on detached HEAD', async () => {
+  const repo = await makeRepo();
+  try {
+    await repo.git(['checkout', '--detach']);
+    const r = await acorde(['init', '--test-command', 'true'], { cwd: repo.dir });
+    assert.equal(r.code, 1);
+    assert.match(r.stderr, /--main-branch/);
+    assert.match(r.stderr, /detached/i);
+  } finally {
+    await repo.cleanup();
+  }
+});
+
+test('init without --main-branch fails with code 1 on an acorde/* task branch', async () => {
+  const repo = await makeRepo();
+  try {
+    await repo.git(['checkout', '-b', 'acorde/some-task-ab12']);
+    const r = await acorde(['init', '--test-command', 'true'], { cwd: repo.dir });
+    assert.equal(r.code, 1);
+    assert.match(r.stderr, /--main-branch/);
+    assert.match(r.stderr, /acorde\/some-task-ab12/);
+  } finally {
+    await repo.cleanup();
+  }
+});
+
+test('init with --main-branch naming a missing local branch fails with code 1', async () => {
+  const repo = await makeRepo();
+  try {
+    const r = await acorde(['init', '--test-command', 'true', '--main-branch', 'nope'], {
+      cwd: repo.dir,
+    });
+    assert.equal(r.code, 1);
+    assert.match(r.stderr, /"nope"/);
+    assert.match(r.stderr, /local branch/);
+  } finally {
+    await repo.cleanup();
+  }
+});
+
+test('init with an explicit existing --main-branch works even on detached HEAD', async () => {
+  const repo = await makeRepo();
+  try {
+    await repo.git(['checkout', '--detach']);
+    const r = await acorde(
+      ['init', '--test-command', 'true', '--main-branch', 'main', '--json'],
+      { cwd: repo.dir },
+    );
+    assert.equal(r.code, 0, r.stderr);
+    assert.equal(JSON.parse(r.stdout).main_branch, 'main');
+  } finally {
+    await repo.cleanup();
+  }
+});
