@@ -75,7 +75,9 @@ export async function runCheck(_argv: string[], cwd: string): Promise<Result> {
       lines.push(
         w.type === 'assumed-changed'
           ? `  warning: ${w.file}#${w.symbol} (assumed) changed by ${w.other_task}`
-          : `  warning: you changed ${w.file}#${w.symbol}, used by ${w.other_task}`,
+          : w.type === 'reference-changed'
+            ? `  warning: ${w.file}#${w.symbol} (referenced by your changes) changed by ${w.other_task}`
+            : `  warning: you changed ${w.file}#${w.symbol}, used by ${w.other_task}`,
       );
     }
     for (const m of mergeSimulations) {

@@ -3,6 +3,7 @@ import { git } from '../git.ts';
 import { matchGlob } from '../glob.ts';
 import { changedFiles } from '../diff.ts';
 import { captureSignature, changedExportedSymbols } from '../capture/index.ts';
+import { referencedSymbols, type SymbolRef } from '../references.ts';
 import { getMeta } from '../db.ts';
 
 const CODE_FILE = /\.(ts|tsx|mts|cts|js|jsx|mjs|cjs)$/;
@@ -21,7 +22,7 @@ export interface Overlap {
 }
 
 export interface ContractWarning {
-  type: 'assumed-changed' | 'i-broke-others';
+  type: 'assumed-changed' | 'i-broke-others' | 'reference-changed';
   file: string;
   symbol: string;
   other_task: string;
@@ -95,7 +96,8 @@ export async function analyzeTask(
       }
     }
   }
-  // (b) I changed an exported symbol that another active task assumes or scopes
+  // (b) I changed an exported symbol that another active task assumes, scopes
+  // or — without any declaration — references from its own changed code
   let mergeBase = task.base_commit;
   try {
     mergeBase = (
@@ -104,6 +106,24 @@ export async function analyzeTask(
   } catch {
     /* fall back to the original base */
   }
+  const refsCache = new Map<string, SymbolRef[]>();
+  const refsOf = async (ref: string, files: string[]): Promise<SymbolRef[]> => {
+    const hit = refsCache.get(ref);
+    if (hit) return hit;
+    const refs: SymbolRef[] = [];
+    for (const f of files.filter((f) => CODE_FILE.test(f))) {
+      try {
+        refs.push(...(await referencedSymbols({ repoDir: gitCwd, ref, file: f })));
+      } catch {
+        /* an unreadable file never breaks the analysis */
+      }
+    }
+    refsCache.set(ref, refs);
+    return refs;
+  };
+  const references = (refs: SymbolRef[], file: string, symbol: string): boolean =>
+    refs.some((r) => r.file === file && (r.symbol === symbol || r.symbol === '*'));
+
   for (const f of myFiles.filter((f) => CODE_FILE.test(f))) {
     let changed: string[] = [];
     try {
@@ -122,11 +142,50 @@ export async function analyzeTask(
         .prepare('SELECT file, symbol FROM assumes WHERE task_id = ?')
         .all(other.id) as Array<{ file: string; symbol: string }>;
       const theirTouches = touchesOf(db, other.id);
+      const theirRefs = await refsOf(other.branch, otherFiles.get(other.id) ?? []);
       for (const symbol of changed) {
         const assumed = theirAssumes.some((a) => a.file === f && a.symbol === symbol);
         const scoped = theirTouches.some((g) => matchGlob(g, f));
-        if (assumed || scoped) {
+        if (assumed || scoped || references(theirRefs, f, symbol)) {
           warnings.push({ type: 'i-broke-others', file: f, symbol, other_task: other.id });
+        }
+      }
+    }
+  }
+  // (c) my changed code references an exported symbol another task changed —
+  // the undeclared counterpart of assumed-changed (declared pairs skip it)
+  const myRefs = await refsOf(task.branch, myFiles);
+  if (myRefs.length > 0) {
+    for (const other of others) {
+      const theirCodeFiles = (otherFiles.get(other.id) ?? []).filter(
+        (f) => CODE_FILE.test(f) && myRefs.some((r) => r.file === f),
+      );
+      if (theirCodeFiles.length === 0) continue;
+      let otherBase = other.base_commit;
+      try {
+        otherBase = (
+          await git(['merge-base', mainBranch, other.branch], { cwd: gitCwd })
+        ).stdout.trim();
+      } catch {
+        /* fall back to the original base */
+      }
+      for (const f of theirCodeFiles) {
+        let changed: string[] = [];
+        try {
+          changed = await changedExportedSymbols({
+            repoDir: gitCwd,
+            commitA: otherBase,
+            commitB: other.branch,
+            file: f,
+          });
+        } catch {
+          continue;
+        }
+        for (const symbol of changed) {
+          const declaredByMe = myAssumes.some((a) => a.file === f && a.symbol === symbol);
+          if (!declaredByMe && references(myRefs, f, symbol)) {
+            warnings.push({ type: 'reference-changed', file: f, symbol, other_task: other.id });
+          }
         }
       }
     }

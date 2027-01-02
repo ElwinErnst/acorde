@@ -37,8 +37,9 @@ nube. El punto de coordinación es tu repo git y su remote. Tres mecánicas:
    avisa temprano si dos tareas se cruzan.
 2. **Comparar lo declarado con lo real, antes de integrar.** `check` contrasta el diff
    real con el alcance declarado, detecta solapamientos, avisa si un contrato asumido
-   cambió en la rama de otra tarea, y **simula el merge** contra cada tarea activa sin
-   tocar nada.
+   cambió en la rama de otra tarea — o si tu código cambiado *referencia* un símbolo
+   que otra tarea cambió, aun sin declarar nada (imports TS/JS) — y **simula el
+   merge** contra cada tarea activa sin tocar nada.
 3. **Serializar la entrada a `main` con una verificación de comportamiento.** `land`
    encola (lock de dos fases con recuperación ante crashes), mergea con `main` en un
    worktree temporal, **re-verifica los contratos asumidos contra el `main` actual**,
@@ -173,7 +174,11 @@ fork de git. El punto de coordinación es tu remote de git existente.
 - **Lo que tus tests no cubren**: `land` corre el `test_command` que le diste; sin un
   test que ejercite la integración, no hay garantía.
 - **Contratos no declarados**: sin `--assumes` no hay bloqueo duro; la auto-detección
-  de símbolos exportados cambiados es solo **advertencia** en `check`/`status`.
+  — símbolos exportados cambiados y, desde v0.5, símbolos que tu código cambiado
+  referencia vía sus imports (`reference-changed`) — es solo **advertencia** en
+  `check`/`status`. La detección de referencias es TS/JS, a nivel import y solo con
+  rutas relativas: sin path aliases de tsconfig, sin `import()` dinámico, sin
+  `require()`; los imports de namespace matchean grueso (cualquier export del módulo).
 - **Firmas muy inferidas entre archivos**: el análisis arranca del archivo del símbolo;
   retornos sin anotar que dependen de tipos de otros archivos pueden no capturarse con
   precisión. Funciones sobrecargadas: mejor esfuerzo.
@@ -202,9 +207,9 @@ prometa lo contrario.
 
 ## Roadmap
 
-- **Auto-detección más rica.** Un grafo de referencias para que las advertencias de
-  "cambiaste algo que otro usa" lleguen más allá de los supuestos declarados y de
-  los archivos TS/JS.
+- **Auto-detección más rica.** v0.5 sumó el grafo de referencias por imports, así que
+  las advertencias de "cambiaste algo que otro usa" disparan sin declarar nada. Lo que
+  sigue: llegar más allá de TS/JS y más fino que el nivel import (referencias por uso).
 - **Rebase asistido.** Cuando un contrato se rompe (código 3), proponer el camino de
   rebase/actualización en vez de solo reportarlo.
 - **Integraciones con harnesses de agentes.** Recetas de primera clase para los

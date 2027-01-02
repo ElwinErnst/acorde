@@ -36,8 +36,9 @@ The coordination point is your existing git repo and its remote. Three mechanics
    when two tasks cross.
 2. **Compare declared vs. real, before integrating.** `check` contrasts the real diff
    with the declared scope, detects overlaps, warns when an assumed contract changed
-   in another task's branch, and **simulates the merge** against every active task
-   without touching anything.
+   in another task's branch — or when your changed code *references* a symbol another
+   task changed, even with nothing declared (TS/JS imports) — and **simulates the
+   merge** against every active task without touching anything.
 3. **Serialize entry to `main` with a behavior check.** `land` queues up (two-phase
    lock with crash recovery), merges with `main` in a temp worktree, **re-verifies the
    assumed contracts against current `main`**, runs your tests, and only advances
@@ -170,7 +171,11 @@ git. The coordination point is your existing git remote.
 - **Whatever your tests don't cover**: `land` runs the `test_command` you gave it;
   without a test exercising the integration, there is no guarantee.
 - **Undeclared contracts**: without `--assumes` there is no hard block; auto-detection
-  of changed exported symbols is a **warning** in `check`/`status` only.
+  — changed exported symbols, and since v0.5 symbols your changed code references
+  through its imports (`reference-changed`) — is a **warning** in `check`/`status`
+  only. Reference detection is TS/JS, import-level and relative-path only: no
+  tsconfig path aliases, no dynamic `import()`, no `require()`; namespace imports
+  match coarsely (any export of the module).
 - **Heavily inferred cross-file signatures**: analysis starts from the symbol's file;
   unannotated return types depending on other files may not be captured precisely.
   Overloaded functions: best effort.
@@ -197,8 +202,9 @@ promise to eliminate semantic conflicts. Distrust any tool that promises otherwi
 
 ## Roadmap
 
-- **Richer auto-detection.** A reference graph so "you changed something someone
-  else uses" warnings reach beyond declared assumptions and TS/JS files.
+- **Richer auto-detection.** v0.5 added the import-reference graph, so "you changed
+  something someone else uses" warnings fire with nothing declared. Next: reach
+  beyond TS/JS files and beyond import granularity (per-usage references).
 - **Assisted rebase.** When a contract breaks (exit 3), propose the rebase/update
   path instead of only reporting it.
 - **Agent-harness integrations.** First-class recipes for the harnesses people
