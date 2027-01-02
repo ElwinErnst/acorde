@@ -15,7 +15,8 @@ Objective: auto-detect cross-task contract breakage via actual code references (
 
 - T1 — S1 — route: inline — status: done — `src/references.ts` + `tests/references.test.ts` (RED observed, then 5/5 GREEN) — commit f0784bd
 - T2 — S2, S3, S4, S6 — route: inline — status: done — wire into `shared-warnings.ts`, human lines in `check.ts`/`status.ts`, e2e tests (RED observed on the 2 new behaviors, then 4/4 GREEN; suite 121/121; differential check vs 334aa41 on a no-reference repo: IDENTICAL) — commit 9fab81a
-- T3 — S5 — route: inline — status: done — docs: protocol.md (additive type value + semantics), README.md + README.es.md (mechanics item 2, honest limits, roadmap) — commit pending
+- T3 — S5 — route: inline — status: done — docs: protocol.md (additive type value + semantics), README.md + README.es.md (mechanics item 2, honest limits, roadmap) — commit 5abb51f
+- T4 — S6 — route: inline — status: done — pin the independent verifier's regression probes as tests (dedupe across files; broken TS file never crashes check) — final commit of the feature
 
 ## Log
 
@@ -23,3 +24,5 @@ Objective: auto-detect cross-task contract breakage via actual code references (
 - Context: explorer mapped the code. Key facts: `analyzeTask` (src/commands/shared-warnings.ts:56) is the single engine feeding both check and status; today `i-broke-others` fires only on assumes/touches (shared-warnings.ts:126-129); no import/reference analysis exists anywhere; TS capturer pattern for content-at-commit is `git show <commit>:<file>` + scratch dir (src/capture/typescript.ts:35-58); protocol §6 says new `type` values are additive.
 - Design decisions: AST-only import scan (no type-checker) for cost; consumer-side gets a NEW type `reference-changed` (parallel to `assumed-changed`); producer-side reuses frozen `i-broke-others`; namespace/`export *` handled coarsely as `*` (any symbol of that module matches); relative specifiers only.
 - Risk: item 3 (contracts others consume) — touches `shared-warnings.ts` shared by check/status and the public JSON shapes; mitigated by S6 (regression pin + differential check) and additive-only protocol change.
+- Verification (2027-01-01): independent verifier (feature-end, per the item-3 risk) re-derived S1–S6 with its own probes against baseline 334aa41: all six PASS, zero defects; its own differential check also IDENTICAL. Its two suggested probes pinned as tests (T4). Non-blocker noted: `refsOf` caches by branch name — safe while acorde generates unique branch names per task.
+- Suite at close: 123/123. One unrelated failure observed once under system load ~11 (another agent session running on this machine) and not reproduced in two consecutive full runs afterwards; the diff does not touch land/lock paths. RDD is globally OFF by user decision — no native review started.

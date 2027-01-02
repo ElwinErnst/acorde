@@ -108,6 +108,54 @@ test('no reference warning when the changed code references nothing that changed
   }
 });
 
+test('two changed files importing the same changed symbol yield exactly one warning', async () => {
+  const repo = await makeRepo();
+  try {
+    await acorde(['init', '--test-command', 'true'], { cwd: repo.dir });
+    const t1 = await startTask(repo.dir, 'cambiar contrato', ['--touches', 'src/contract.ts']);
+    const t2 = await startTask(repo.dir, 'usar contrato', ['--touches', 'src/**']);
+    await writeAndCommit(t1.worktree_path, 'src/contract.ts', NEW_CONTRACT, 'feat: breakdown');
+    await writeAndCommit(
+      t2.worktree_path,
+      'src/consumer-a.ts',
+      "import { price } from './contract.ts';\nexport const a = price(1);\n",
+      'feat: consumer a',
+    );
+    await writeAndCommit(
+      t2.worktree_path,
+      'src/consumer-b.ts',
+      "import { price } from './contract.ts';\nexport const b = price(2);\n",
+      'feat: consumer b',
+    );
+
+    const out2 = JSON.parse((await acorde(['check', '--json'], { cwd: t2.worktree_path })).stdout);
+    const hits = out2.contract_warnings.filter(
+      (w: { type: string; symbol: string }) => w.type === 'reference-changed' && w.symbol === 'price',
+    );
+    assert.equal(hits.length, 1, JSON.stringify(out2.contract_warnings));
+  } finally {
+    await repo.cleanup();
+  }
+});
+
+test('a syntactically broken changed file never crashes check', async () => {
+  const repo = await makeRepo();
+  try {
+    await acorde(['init', '--test-command', 'true'], { cwd: repo.dir });
+    const t1 = await startTask(repo.dir, 'cambiar contrato', ['--touches', 'src/contract.ts']);
+    const t2 = await startTask(repo.dir, 'roto', ['--touches', 'src/broken.ts']);
+    await writeAndCommit(t1.worktree_path, 'src/contract.ts', NEW_CONTRACT, 'feat: breakdown');
+    await writeAndCommit(t2.worktree_path, 'src/broken.ts', 'import { ((( nope\n', 'feat: broken');
+
+    const r2 = await acorde(['check', '--json'], { cwd: t2.worktree_path });
+    assert.ok([0, 2].includes(r2.code), r2.stdout + r2.stderr);
+    const out2 = JSON.parse(r2.stdout); // valid JSON envelope, no crash
+    assert.ok(Array.isArray(out2.contract_warnings));
+  } finally {
+    await repo.cleanup();
+  }
+});
+
 test('a declared assumption does not double-report as reference-changed', async () => {
   const repo = await makeRepo();
   try {
