@@ -80,6 +80,7 @@ acorde status          # active tasks, real diffs, risks, agent lineage
 acorde check           # out-of-scope files, overlaps, contracts, simulated merge
 acorde land            # serialized; runs tests; only advances main if all passes
 acorde land --no-wait  # if busy, returns 6 instead of waiting
+acorde land --timeout 300  # wait at most 300s for the lock, then return 6
 acorde sync            # push/fetch the audit+context notes to your git remote
 ```
 

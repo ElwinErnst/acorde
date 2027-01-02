@@ -20,11 +20,11 @@ Each S# quotes the issue item verbatim (Spanish, from issue #1) and adds authori
 
 ## Tasks
 
-- U-A — S1, S2, S3, S4 — route: delegated (parallel writer; land/queue surface) — status: pending
-- U-B — S5, S6 — route: delegated (parallel writer; start surface) — status: pending
-- U-C — S7, S8, S9 — route: delegated (parallel writer; init/repo/cli surface) — status: pending
-- U-D — S11 — route: delegated (parallel writer; capture surface) — status: pending
-- U-E — S10 + docs for S3/S7 (README/README.es/protocol.md additive) + seam check + commits — route: inline (parent) — status: in progress
+- U-A — S1, S2, S3, S4 — route: delegated (parallel writer; land/queue surface) — status: done — RED observed per spec then GREEN (queue 5/5, timeout 3/3, land 7/7; caso-d kill -9 suite green before/after; remote lease + json-contract untouched, 15/15); EPERM=alive via injectable kill seam; orphan `running` rows marked failed under a fresh lock; `--timeout` bounds local poll and remote lease with the frozen busy shape; `main_moved` only when main actually moved (re-read), `merge_conflict` only with real unmerged entries (`ls-files -u`); e2e code-5 via a test_command that advances main. Known gap: the negative merge-label path (merge GitError that is not a conflict) has no e2e test — implemented, code-reviewed only. Parent spot check 8/8 — commit 717f40a
+- U-B — S5, S6 — route: delegated (parallel writer; start surface) — status: done — RED observed per spec then 10/10 GREEN; rollback order pins worktree-before-branch; relative --path resolved at start; also resolved the S11 seam in its surface (enum test fixture → namespace; start.ts error string now lists enum), accepted by the parent; own differential vs base identical; parent spot check 10/10 — commit 80b1dbb
+- U-C — S7, S8, S9 — route: delegated (parallel writer; init/repo/cli surface) — status: done — RED observed per spec then 22/22 across affected files; S9 mechanism: literal `--` separator (tail forwarded verbatim); parent spot check 15/15 — commit c8fa041. Docs note for U-E: `--` separator + init validation are user-visible (README/protocol).
+- U-D — S11 — route: delegated (parallel writer; capture surface) — status: done — RED 3 observed then 7/7 GREEN; enum/const-enum signed by members in declaration order with resolved values; parent spot check 7/7 — commit cecef5d
+- U-E — S10 (done, cd491e2) + docs (protocol.md: land --timeout, init validation, `--` positional note, all additive; README/README.es usage line) + seam check — route: inline (parent) — status: done — the start.ts supported-kinds message was already fixed by U-B (80b1dbb); seam check: full suite 149/149 + tsc --noEmit clean — final commit of the feature
 
 ## Log
 
