@@ -122,7 +122,9 @@ export async function runStatus(_argv: string[], cwd: string): Promise<Result> {
                 ? `  risk: overlap on ${r.file} with ${r.other_task}`
                 : r.type === 'assumed-changed'
                   ? `  risk: assumed ${r.file}#${r.symbol} changed by ${r.other_task}`
-                  : `  risk: changed ${r.file}#${r.symbol}, used by ${r.other_task}`,
+                  : r.type === 'reference-changed'
+                    ? `  risk: referenced ${r.file}#${r.symbol} changed by ${r.other_task}`
+                    : `  risk: changed ${r.file}#${r.symbol}, used by ${r.other_task}`,
             ),
           ]);
     if (remote !== undefined) {
