@@ -80,7 +80,35 @@ function describeSymbol(checker: ts.TypeChecker, sym: ts.Symbol): string {
   if (target.flags & (ts.SymbolFlags.Interface | ts.SymbolFlags.TypeAlias | ts.SymbolFlags.Class)) {
     parts.push(`type: ${expandType(checker, checker.getDeclaredTypeOfSymbol(target))}`);
   }
+  if (target.flags & ts.SymbolFlags.Enum) {
+    parts.push(`enum: ${describeEnum(checker, target)}`);
+  }
   return parts.join(' | ');
+}
+
+// Enums compare by their members in declaration order: name AND value both
+// matter (an implicit value shifts when members move), and const-ness is part
+// of the contract because const enum members are inlined at use sites.
+function describeEnum(checker: ts.TypeChecker, sym: ts.Symbol): string {
+  const members: string[] = [];
+  let isConst = false;
+  for (const decl of sym.declarations ?? []) {
+    if (!ts.isEnumDeclaration(decl)) continue;
+    if (decl.modifiers?.some((m) => m.kind === ts.SyntaxKind.ConstKeyword)) isConst = true;
+    for (const member of decl.members) {
+      // getConstantValue resolves implicit and constant-expression values;
+      // a computed member falls back to its initializer text
+      const value = checker.getConstantValue(member);
+      const printed =
+        typeof value === 'string'
+          ? JSON.stringify(value)
+          : value !== undefined
+            ? String(value)
+            : (member.initializer?.getText() ?? '?');
+      members.push(`${member.name.getText()} = ${printed}`);
+    }
+  }
+  return `${isConst ? 'const ' : ''}{ ${members.join('; ')} }`;
 }
 
 const FMT = ts.TypeFormatFlags.NoTruncation | ts.TypeFormatFlags.InTypeAlias;

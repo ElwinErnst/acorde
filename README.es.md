@@ -80,6 +80,7 @@ acorde status          # tareas activas, diffs reales, riesgos, linaje de agente
 acorde check           # fuera de alcance, solapamientos, contratos, merge simulado
 acorde land            # serializado; corre tests; solo avanza main si todo pasa
 acorde land --no-wait  # si está ocupado devuelve 6 en vez de esperar
+acorde land --timeout 300  # espera el lock hasta 300s y después devuelve 6
 acorde sync            # push/fetch de las notas de auditoría+contexto a tu remote
 ```
 

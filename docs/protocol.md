@@ -53,6 +53,10 @@ traffic.
 `--capture-cmd <cmd>` stores the contract-capture escape hatch (see "Contract
 capture" above); the data then additionally carries `"capture_cmd": "<cmd>"`.
 
+The main branch is validated: without `--main-branch`, running on a detached HEAD
+or on an `acorde/*` task branch is a usage error (code 1) pointing at the flag;
+an explicit `--main-branch` must name an existing local branch (code 1 otherwise).
+
 ### Contract capture (which languages `--assumes` understands)
 
 Signatures are captured by the first capturer that handles the file:
@@ -77,6 +81,9 @@ hard contract gate (`--assumes` → exit 3) works through every capturer.
 Validates every `--assumes` against current main **before** creating anything; an
 unknown export or unsupported symbol kind is a usage error (code 1). A `--parent-task`
 that does not reference an existing task is a usage error (code 1).
+
+Everything after a literal `--` is positional (additive): an intent that looks like
+a flag — `acorde start -- --json` — survives verbatim instead of being consumed.
 
 ```json
 {
@@ -140,7 +147,11 @@ matches every export of the referenced module. A pair this task declared with
 fires when the other task's dependency is established by such a reference rather
 than by `--assumes` or `--touches`.
 
-### `acorde land [--no-wait]`
+### `acorde land [--no-wait | --timeout <seconds>]`
+
+`--timeout <seconds>` (additive) bounds the wait for the land lock — local and
+cross-machine lease alike: on expiry it returns the same `busy` shape and code 6
+as `--no-wait`. A non-positive or non-numeric value is a usage error (code 1).
 
 Success (code 0):
 

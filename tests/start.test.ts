@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
+import { isAbsolute, join } from 'node:path';
 import { makeRepo, acorde, writeAndCommit, gitIn } from './helpers/fixtures.ts';
 import { newTaskId } from '../src/commands/start.ts';
 import { findCommonDir } from '../src/repo.ts';
@@ -129,16 +130,48 @@ test('newTaskId regenerates until the id is free', () => {
   assert.match(id, /^misma-intencion-repetida-[0-9a-f]{4}$/);
 });
 
-test('start rejects an assumed symbol whose kind yields no signature (enum)', async () => {
+test('start resolves a relative --path so status from another cwd sees the diff', async () => {
   const repo = await makeRepo();
   try {
-    await writeAndCommit(repo.dir, 'src/modes.ts', 'export enum Mode { A = 1, B = 2 }\n', 'feat: modes');
     await acorde(['init', '--test-command', 'true'], { cwd: repo.dir });
-    const r = await acorde(['start', 'usar modo', '--assumes', 'src/modes.ts#Mode'], {
+    // start from a subdirectory with a relative --path: the stored worktree_path
+    // must be absolute, or status/check run from any other cwd see an empty diff
+    const r = await acorde(['start', 'ruta relativa', '--path', 'wt-rel', '--json'], {
+      cwd: join(repo.dir, 'src'),
+    });
+    assert.equal(r.code, 0, r.stderr);
+    const out = JSON.parse(r.stdout);
+    assert.ok(isAbsolute(out.worktree_path), `worktree_path not absolute: ${out.worktree_path}`);
+    assert.ok(existsSync(out.worktree_path));
+    await writeAndCommit(out.worktree_path, 'src/rel.ts', 'export const r = 1;\n', 'feat: rel');
+
+    const s = await acorde(['status', '--json'], { cwd: repo.dir });
+    assert.equal(s.code, 0, s.stderr);
+    const task = (
+      JSON.parse(s.stdout).tasks as Array<{ id: string; changed_files: string[] }>
+    ).find((t) => t.id === out.task_id)!;
+    assert.deepEqual(task.changed_files, ['src/rel.ts']);
+  } finally {
+    await repo.cleanup();
+  }
+});
+
+test('start rejects an assumed symbol whose kind yields no signature (namespace)', async () => {
+  // enums sign since the S11 capturer change; a pure namespace still does not
+  const repo = await makeRepo();
+  try {
+    await writeAndCommit(
+      repo.dir,
+      'src/ns.ts',
+      'export namespace Helpers { export const x = 1; }\n',
+      'feat: ns',
+    );
+    await acorde(['init', '--test-command', 'true'], { cwd: repo.dir });
+    const r = await acorde(['start', 'usar helpers', '--assumes', 'src/ns.ts#Helpers'], {
       cwd: repo.dir,
     });
     assert.equal(r.code, 1);
-    assert.match(r.stderr, /Mode/);
+    assert.match(r.stderr, /Helpers/);
     const db = openDb(await findCommonDir(repo.dir));
     assert.equal((db.prepare('SELECT COUNT(*) AS n FROM tasks').get() as { n: number }).n, 0);
     db.close();

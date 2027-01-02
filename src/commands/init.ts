@@ -45,9 +45,29 @@ export async function runInit(argv: string[], cwd: string): Promise<Result> {
       throw err;
     }
   }
-  const mainBranch =
-    values['main-branch'] ??
-    (await git(['rev-parse', '--abbrev-ref', 'HEAD'], { cwd })).stdout.trim();
+  let mainBranch = values['main-branch'];
+  if (mainBranch !== undefined) {
+    // an explicit --main-branch must name an existing local branch
+    try {
+      await git(['show-ref', '--verify', '--quiet', `refs/heads/${mainBranch}`], { cwd });
+    } catch (err) {
+      if (err instanceof GitError) {
+        throw new UsageError(`--main-branch "${mainBranch}" is not an existing local branch`);
+      }
+      throw err;
+    }
+  } else {
+    const head = (await git(['rev-parse', '--abbrev-ref', 'HEAD'], { cwd })).stdout.trim();
+    if (head === 'HEAD') {
+      throw new UsageError('cannot infer the main branch from a detached HEAD — pass --main-branch <name>');
+    }
+    if (head.startsWith('acorde/')) {
+      throw new UsageError(
+        `refusing to record task branch "${head}" as main — run init from the main branch or pass --main-branch <name>`,
+      );
+    }
+    mainBranch = head;
+  }
   const commonDir = await findCommonDir(cwd);
   const db = openDb(commonDir);
   setMeta(db, 'test_command', testCommand);
