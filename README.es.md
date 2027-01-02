@@ -1,5 +1,8 @@
 <p align="center">
-  <img src="assets/logo.png" alt="Acorde" width="480">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.png">
+    <img src="assets/logo.png" alt="Acorde" width="480">
+  </picture>
 </p>
 
 **El modelo de datos de Git está bien para agentes. El *modelo de interacción* de Git
